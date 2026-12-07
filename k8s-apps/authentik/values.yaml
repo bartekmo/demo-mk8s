@@ -8,9 +8,9 @@
 # Look of the login pages (default brand), applied via the bootstrap blueprint.
 # URLs may contain %(theme)s for light/dark variants. Empty = authentik default.
 branding:
-  title: ""
+  title: DevOps Lab
   background: https://raw.githubusercontent.com/bartekmo/demo-mk8s/refs/heads/main/k8s-apps/authentik/accelerate25-blog-hero.jpg
-  logo: ""
+  logo: https://raw.githubusercontent.com/bartekmo/demo-mk8s/refs/heads/main/k8s-apps/authentik/forti-lab-title.png
   favicon: ""
 
 # OIDC clients registered in authentik by the blueprint. client_id = name,
