@@ -100,3 +100,7 @@ variable "lw_subaccount" {
   nullable    = true
   default     = null
 }
+
+variable "project_id" {
+  type = string
+}

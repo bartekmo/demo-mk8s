@@ -1,4 +1,6 @@
-provider "google" {}
+provider "google" {
+  project = var.project_id
+}
 
 resource "google_compute_network" "mk8s" {
   name                    = "${var.prefix}-vpc"
