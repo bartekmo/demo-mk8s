@@ -1,7 +1,8 @@
 # 1. build WordPress from this source tree (npm + grunt -> build/)
 FROM node:24 AS build
 WORKDIR /src
-COPY package.json package-lock.json ./
+# .npmrc: upstream npm settings (legacy-peer-deps, engine-strict, ...)
+COPY package.json package-lock.json .npmrc ./
 RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npm run build
