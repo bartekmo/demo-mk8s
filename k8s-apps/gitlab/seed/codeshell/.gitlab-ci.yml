@@ -1,9 +1,48 @@
 # build:  codeshell image with rootless BuildKit (no privileged pods; the
 #         cluster runner allows unconfined seccomp/AppArmor for the build
 #         container) -> this project's container registry
+# scan:   FortiCNAPP inline scanner on the pushed image, read straight from
+#         the registry (no Docker daemon); results saved to the FortiCNAPP
+#         console. Runs when the demo-apps group has LW_ACCOUNT_NAME and
+#         LW_ACCESS_TOKEN (set from Terraform lw_account / lw_inline_token).
 # deploy: point the IDE at the new image by updating
 #         deploy/code-server-values.yaml (Argo CD rolls it out)
-stages: [build, deploy]
+stages: [security-scan, build, image-scan, deploy]
+
+include:
+  - remote: 'https://gitlab.com/lacework-security/code-security/code-security-gitlab/-/raw/main/lacework-code-security.yaml'
+
+# Make the IaC check a gate. The template's /app/scan.sh ignores the scanner's
+# exit code on push (only prints a WARNING), so run the same scan here and
+# evaluate it. The IaC scanner exits 160/161 when findings exceed the exit
+# conditions (default: any critical or high; tune in .lacework/codesec.yaml).
+# A failed job in stage security-scan stops the later stages (build, ...).
+push_scan:
+  script:
+    - |
+      git config --global --add safe.directory "$(pwd)"
+      export CI_PLATFORM=gitlab SCAN_TARGET=scan
+      rc=0
+      /unified-codesec.sh scan || rc=$?
+      cp /tmp/scan-results/sca/sca-scan.json output-gitlab.json 2>/dev/null || true
+      cp /tmp/scan-results/iac/iac-scan.json iac-scan.json 2>/dev/null || true
+      case "$rc" in
+        0)       echo "Code security scan passed" ;;
+        190)     echo "WARNING: no IaC violations, but the scan reported errors (exit 190)" ;;
+        160|161) echo "IaC violations above the exit conditions (exit $rc) - see iac-scan.json" ;;
+        *)       echo "Code security scan failed (exit $rc)" ;;
+      esac
+      exit "$rc"
+  # 190 (no violations, scan errors): job shows a warning, pipeline continues
+  allow_failure:
+    exit_codes: [190]
+  # replaces the template's artifacts, so its reports are repeated here
+  artifacts:
+    when: always
+    paths: [iac-scan.json]
+    reports:
+      dependency_scanning: output-gitlab.json
+      sast: output-gitlab.json
 
 build:
   stage: build
@@ -25,12 +64,34 @@ build:
   rules:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
 
+image-scan:
+  stage: image-scan
+  image: debian:stable-slim
+  needs: [build]
+  variables:
+    LW_SCANNER_DISABLE_UPDATES: "true"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl > /dev/null
+    - curl -fsSL -o /usr/local/bin/lw-scanner https://github.com/lacework/lacework-vulnerability-scanner/releases/latest/download/lw-scanner-linux-amd64
+    - chmod +x /usr/local/bin/lw-scanner
+  # job token = read access to this project's registry
+  script:
+    - >
+      lw-scanner image evaluate "$CI_REGISTRY_IMAGE" "$CI_COMMIT_SHORT_SHA"
+      --docker-server "$CI_REGISTRY"
+      --docker-username "$CI_REGISTRY_USER"
+      --docker-password "$CI_REGISTRY_PASSWORD"
+      --ci-build --build-id "$CI_PIPELINE_ID" --build-plan "$CI_PROJECT_PATH"
+      --save
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $LW_ACCOUNT_NAME && $LW_ACCESS_TOKEN
+
 # Commits via the API with DEPLOY_TOKEN (masked CI variable, set by the
 # cluster bootstrap); "[skip ci]" keeps this commit from triggering a pipeline.
 deploy:
   stage: deploy
   image: alpine:3
-  needs: [build]
+  needs: [build, { job: image-scan, optional: true }]
   variables:
     VALUES_FILE: deploy/code-server-values.yaml
   # block scalar (|): YAML would read "image: ..." in a plain list item as a map
