@@ -1,17 +1,16 @@
-# global.dnsRoot is injected by the Argo CD Application (k8s-bootstrap).
-# Public at https://blog.<dnsRoot>, no SSO in front.
+# Deployed by Argo CD from this directory of GitLab project demo-apps/wordpress
+# (ApplicationSet "demo-apps": every deploy/<app>/ = app <app> in namespace
+# <app>), which also injects global.dnsRoot. Public at https://blog.<dnsRoot>.
 #
-# The image only exists once the demo user pushes to GitLab project
-# demo-apps/wordpress and its pipeline builds it. Until then the pod cannot
-# start (ImagePullBackOff) - intentionally, there is no fallback image.
-# The pipeline then commits deploy/values.yaml (image.tag) to that project,
-# which Argo CD layers on top of these values.
+# The image is built by this project's pipeline. Its deploy job commits
+# image.yaml (image.tag) next to this file, which Argo CD layers on top of these
+# values. Before that, "latest" is used; there is no fallback image.
 image:
   # empty: registry.<dnsRoot>/demo-apps/wordpress
   repository: ""
   tag: latest
 
-# MariaDB from the "mariadb" app; the password is copied into this namespace
+# MariaDB from GitLab project demo-apps/mariadb; the password is copied into this namespace
 # by the node bootstrap (Secret wordpress-db, key password)
 db:
   host: mariadb.mariadb.svc.cluster.local

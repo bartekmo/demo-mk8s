@@ -1,14 +1,19 @@
-This directory contains all the apps to be deployed and visible in ArgoCD.
+This directory contains the platform apps deployed by ArgoCD (one app per directory).
 
 ### demo apps
 
-Demo apps are the apps available in IDE and in GitLab.
+Demo apps are not here: their code lives in GitLab projects (group **demo-apps**), available in the IDE and in GitLab. Argo CD deploys every `deploy/<app>/` directory of the GitLab projects listed in `gitlab_appset_repos` ([tf-infra/main.tf](../tf-infra/main.tf)). This repo only holds their initial content:
+
+- [gitlab/seed/](gitlab/seed/) - committed by GitLab when a project is created (codeshell, mariadb)
+- [code-server/workspace/](code-server/workspace/) - uncommitted changes prepared in the IDE's clone (wordpress)
 
 #### wordpress
 
-Wordpress is deployed but its image points to an empty space in local gitlab's image repository, so the deployment is stalled in failed state. It will complete after you trigger wordpress image build (by committing and pushing to gitlab).
+Not deployed until the first push. The WordPress source is imported from upstream; the IDE's clone adds (uncommitted) the Dockerfile, the GitLab pipeline and the Helm chart in `deploy/wordpress`. Go to https://code.YOU.DOMAIN, open projects/wordpress, commit and push: Argo CD creates the app from the chart, the pipeline builds the image and writes its tag to `deploy/wordpress/image.yaml`.
 
-Wordpress image code is added to the **code** server and available in IDE and its terminal with local gitlab set as the origin. Go to https://code.YOU.DOMAIN, open projects/wordpress, commit and push.
+#### mariadb
+
+Database server shared by the demo apps, deployed from the start from GitLab project demo-apps/mariadb (`deploy/mariadb`).
 
 #### codeshell
 

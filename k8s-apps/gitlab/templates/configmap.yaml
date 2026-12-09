@@ -180,6 +180,9 @@ data:
                                seed_dir: "/opt/seed/codeshell")
     # upstream WordPress with history; the IDE prepares (but does not commit)
     # the switch from GitHub CI to the GitLab build, see k8s-apps/code-server
+    # shared database for the demo apps (Helm chart in deploy/mariadb)
+    ensure_project(group, demo, "mariadb", Gitlab::VisibilityLevel::PUBLIC,
+                   seed_dir: "/opt/seed/mariadb")
     wordpress = ensure_project(group, demo, "wordpress", Gitlab::VisibilityLevel::PUBLIC,
                                import_url: "https://github.com/WordPress/wordpress-develop.git")
 

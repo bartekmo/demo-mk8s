@@ -1,8 +1,18 @@
-# Initial content of demo-apps/codeshell, committed by post-start.sh when the
-# project's repository is still empty (see seed/codeshell/).
+# Initial content of the demo-apps/<project> repositories, committed by
+# post-start.sh when a project's repository is still empty (see seed/<project>/).
+# ConfigMap keys can't contain "/": paths are stored with "__" instead
+# ("deploy/x.yaml" -> "deploy__x.yaml") and mapped back by bootstrap.rb.
+{{- range $project := include "gitlab.seedProjects" . | fromJsonArray }}
+{{- $prefix := printf "seed/%s/" $project }}
+{{- $data := dict }}
+{{- range $path, $content := $.Files.Glob (printf "%s**" $prefix) }}
+{{- $_ := set $data (trimPrefix $prefix $path | replace "/" "__") (toString $content) }}
+{{- end }}
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: gitlab-seed-codeshell
+  name: gitlab-seed-{{ $project }}
 data:
-{{ (.Files.Glob "seed/codeshell/*").AsConfig | indent 2 }}
+  {{- toYaml $data | nindent 2 }}
+{{- end }}

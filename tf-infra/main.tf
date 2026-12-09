@@ -58,8 +58,14 @@ locals {
   # a GitLab project; deployed outside the ApplicationSet (see node.tftpl)
   gitlab_apps = {
     code-server = { project = "demo-apps/codeshell", revision = "main", values_file = "deploy/code-server-values.yaml" }
-    wordpress   = { project = "demo-apps/wordpress", revision = "trunk", values_file = "deploy/values.yaml" }
   }
+
+  # GitLab projects with demo app code: Argo CD deploys every deploy/<app>/
+  # directory (Helm chart) of each one (k8s-bootstrap/argocd-gitlab-appset)
+  gitlab_appset_repos = [
+    { project = "demo-apps/mariadb", revision = "main" },
+    { project = "demo-apps/wordpress", revision = "trunk" },
+  ]
 
   # FortiCNAPP (Lacework) credentials: only the lw_* variables that are set, as
   # LW_* environment variables of the IDE shell and as GitLab CI/CD variables
@@ -250,6 +256,11 @@ resource "google_compute_instance" "mk8s" {
         dns_root      = var.dns_root
         gitlab_ssh_ip = local.gitlab_ssh_ip
         gitlab_apps   = keys(local.gitlab_apps)
+      })
+      argocd_gitlab_appset = templatefile("${path.module}/../k8s-bootstrap/argocd-gitlab-appset.yaml.tftpl", {
+        repos      = local.gitlab_appset_repos
+        gitlab_url = "http://gitlab.gitlab.svc.cluster.local"
+        dns_root   = var.dns_root
       })
       argocd_gitlab_apps = join("\n---\n", [
         for name, app in local.gitlab_apps : templatefile("${path.module}/../k8s-bootstrap/argocd-gitlab-app.yaml.tftpl", {

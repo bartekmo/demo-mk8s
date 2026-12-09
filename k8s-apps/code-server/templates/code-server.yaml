@@ -92,8 +92,14 @@ spec:
                 rm -rf "$dir.tmp/{{ . }}"
                 {{- end }}
                 {{- with .files }}
-                # -L: ConfigMap files are symlinks; .[!.]* skips the ..data dirs
-                cp -L /workspace/{{ . }}/* /workspace/{{ . }}/.[!.]* "$dir.tmp/"
+                # ConfigMap keys use "__" for "/"; -L: the files are symlinks;
+                # .[!.]* skips the ..data dirs
+                for f in /workspace/{{ . }}/* /workspace/{{ . }}/.[!.]*; do
+                  [ -f "$f" ] || continue
+                  target="$dir.tmp/$(basename "$f" | sed 's|__|/|g')"
+                  mkdir -p "$(dirname "$target")"
+                  cp -L "$f" "$target"
+                done
                 {{- end }}
                 {{- end }}
                 mv "$dir.tmp" "$dir" && echo "cloned {{ .path }}"

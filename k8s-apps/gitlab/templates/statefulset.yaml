@@ -70,7 +70,9 @@ spec:
             - { name: logs, mountPath: /var/log/gitlab }
             - { name: shm, mountPath: /dev/shm }
             - { name: post-start, mountPath: /opt/post-start }
-            - { name: seed-codeshell, mountPath: /opt/seed/codeshell }
+            {{- range include "gitlab.seedProjects" . | fromJsonArray }}
+            - { name: seed-{{ . }}, mountPath: /opt/seed/{{ . }} }
+            {{- end }}
       volumes:
         - name: logs
           emptyDir: {}
@@ -84,9 +86,11 @@ spec:
             items:
               - { key: post-start.sh, path: post-start.sh }
               - { key: bootstrap.rb, path: bootstrap.rb }
-        - name: seed-codeshell
+        {{- range include "gitlab.seedProjects" . | fromJsonArray }}
+        - name: seed-{{ . }}
           configMap:
-            name: gitlab-seed-codeshell
+            name: gitlab-seed-{{ . }}
+        {{- end }}
   volumeClaimTemplates:
     - metadata:
         name: data

@@ -1,12 +1,19 @@
-# files copied into freshly cloned repos (values: gitlab.repos[].prepare.files)
+# files copied into freshly cloned repos (values: gitlab.repos[].prepare.files).
+# ConfigMap keys can't contain "/": paths are stored with "__" instead
+# ("deploy/x.yaml" -> "deploy__x.yaml") and mapped back by the clone script.
 {{- range .Values.gitlab.repos }}
 {{- with (.prepare).files }}
+{{- $prefix := printf "workspace/%s/" . }}
+{{- $data := dict }}
+{{- range $path, $content := $.Files.Glob (printf "%s**" $prefix) }}
+{{- $_ := set $data (trimPrefix $prefix $path | replace "/" "__") (toString $content) }}
+{{- end }}
 ---
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: code-server-workspace-{{ . }}
 data:
-  {{- ($.Files.Glob (printf "workspace/%s/*" .)).AsConfig | nindent 2 }}
+  {{- toYaml $data | nindent 2 }}
 {{- end }}
 {{- end }}

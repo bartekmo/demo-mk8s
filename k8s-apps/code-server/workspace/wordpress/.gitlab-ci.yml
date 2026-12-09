@@ -1,7 +1,8 @@
 # build:  WordPress image (Dockerfile) with rootless BuildKit -> this
 #         project's container registry
-# deploy: point the blog at the new image by writing deploy/values.yaml
-#         (Argo CD app "wordpress" layers it on top of its chart values)
+# deploy: point the blog at the new image by writing deploy/wordpress/image.yaml
+#         next to the Helm chart (Argo CD deploys every deploy/<app>/ of this
+#         project and layers image.yaml on top of the chart's values.yaml)
 stages: [build, deploy]
 
 build:
@@ -31,7 +32,7 @@ deploy:
   image: alpine:3
   needs: [build]
   variables:
-    VALUES_FILE: deploy/values.yaml
+    VALUES_FILE: deploy/wordpress/image.yaml
   script:
     - apk add --no-cache curl
     - |

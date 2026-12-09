@@ -5,7 +5,7 @@ This repo hosts code to create a demo Kuberenetes cluster to be integrated with 
 ## Demo components
 
 This demo includes a kuberenetes cluster based on microk8s deployed in GCP hosting the following:
-- argocd deploying amd managing applications from [k8s-apps](k8s-apps)
+- argocd deploying and managing platform applications from [k8s-apps](k8s-apps) and demo applications from GitLab projects
 - GitLab CE as example CI/CD engine, code and image repository
 - code-server as IDE for editing code in GitLab
 - authentik for SSO, preseeded with a **demo** user account
@@ -14,9 +14,12 @@ This demo includes a kuberenetes cluster based on microk8s deployed in GCP hosti
 
 ### Scenario
 
-Your GitLab has two projects:
+Your GitLab has three projects in the **demo-apps** group:
 - codeshell - single-file repository with a Dockerfile. Pushing it will automatically rebuild your terminal shell. Initial build is automatically triggered during deployment so you get a set of cli tools useful in this lab
-- wordpress - copy of wordpress repo. Initial state is with modified but **not committed** changes. Commit and push to trigger the first build. 
+- wordpress - copy of wordpress repo. Initial state is with modified but **not committed** changes (Dockerfile, CI pipeline and the Helm chart in `deploy/wordpress`). Commit and push to trigger the first build and deployment - until then WordPress is not deployed at all.
+- mariadb - Helm chart of the database server shared by the demo apps (`deploy/mariadb`), deployed from the start
+
+Argo CD deploys every `deploy/<app>/` directory of the mariadb and wordpress projects as app `<app>`, so all demo app code - application, image, pipeline and deployment - lives in GitLab.
 
 ## Scanners
 
