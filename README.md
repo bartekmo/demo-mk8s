@@ -4,13 +4,19 @@ This repo hosts code to create a demo Kuberenetes cluster to be integrated with 
 
 ## Demo components
 
-This demo includes:
+This demo includes a kuberenetes cluster based on microk8s deployed in GCP hosting the following:
+- argocd deploying amd managing applications from [k8s-apps](k8s-apps)
+- GitLab CE as example CI/CD engine, code and image repository
+- code-server as IDE for editing code in GitLab
+- authentik for SSO, preseeded with a **demo** user account
+- sample repo building custom shell for code-server
+- sample repo building a wordpress application
 
-- terraform deploying a tiny demo cluster in public cloud (GCP)
-- argocd
-- code building a demo workload
-- CI/CD for building demo workload
-- image repository
+### Scenario
+
+Your GitLab has two projects:
+- codeshell - single-file repository with a Dockerfile. Pushing it will automatically rebuild your terminal shell. Initial build is automatically triggered during deployment so you get a set of cli tools useful in this lab
+- wordpress - copy of wordpress repo. Initial state is with modified but **not committed** changes. Commit and push to trigger the first build. 
 
 ## Scanners
 
@@ -22,14 +28,30 @@ The following controls are available when securing this demo setup:
 - workload source code security scanner against git repo
 - workload source code scanner in CI/CD
 
+See [integrations.md](integrations.md) for more details on using scanners.
+
 ## Deployment steps
 
-1. Get a real DNS domain if you want real certificates.
+### Before you deploy
+
+All services are configured to get let's encrypt certificates and are dispatched from single public address based on hostname, so it is a good idea to get a publicly resolvable DNS domain.
+
+Parts of the deployment will integrate your environment with FortiCNAPP. Your life will be easier if you get an API key and inline scanner token before deployment and pass them to terraform. API keys can be generated in **Settings >> API keys** and for inline scanner token go to **Settings >> Container registries >> Add new >> Inline scanner**
+
+### Deploy
+
 1. Provide your domain name and email as `dns_root` and `acme_email` variables
+1. Provide your API key details in variables `lw_account`, `lw_subaccount` (optional), `lw_api_key`, `lw_api_secret` and your inline scanner authorization token in `lw_inline_token`.
 1. Deploy terraform (note: terraform will try to pull GCP authentication from environment, if you want to provide a key instead you have to modify provider block in main.tf): `cd tf-infra; terraform init && terraform apply`
 1. After deployment wait few minutes, you can monitor progress in instance serial log (you're good once all you see is 'apparmor="AUDIT"')
-1. In the meantime set a wildcard DNS record for *.\<your domain\> pointing to the IP address of load balancer (`output.lb_ip`)
-1. login to your node using ssh in browser (or `gcloud compute ssh`)
-1. get your argocd admin password using command `microk8s kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d`
-1. you can login to your argo at https://argocd.\<your domain\> as admin and password from the step above
-1. once argo shows nginx application as green the initial deployment is complete
+1. In the meantime set a wildcard DNS record for *.YOUR.DOMAIN pointing to the IP address of load balancer (`output.lb_ip`)
+1. there's a *demo* user account created for you. Get the password by connecting to node-0 VM using SSH (use built-in SSH from web browser or `gcloud compute ssh`) and run `microk8s kubectl -n authentik get secret authentik-bootstrap -o jsonpath='{.data.demo-password}' | base64 -d`, check terraform output for more accounts (needed for troubleshooting and advanced use-cases only)
+1. go to https://auth.YOUR_DOMAIN and log in as user 'demo'. You'll get links to all lab components.
+
+### Triggering wordpress deployment
+
+1. go to https://code.YOUR.DOMAIN
+1. log in via authentik as **demo**
+1. open folder **projects/wordpress**
+1. in source control on the left first **stage** all changes, then **commit** and **push** changes
+1. switch to GitLab plugin in code by clicking its tanuki ("fox") icon on the left and observe the pipelines running (first run takes few minutes). You can also go straight to GitLab instance at https://gitlab.YOUR.DOMAIN
