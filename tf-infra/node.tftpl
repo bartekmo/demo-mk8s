@@ -133,6 +133,15 @@ ensure_key wordpress wordpress-db password "$(get_key mariadb mariadb-bootstrap 
 # WordPress: OIDC client secret (copy) for the OpenID Connect Generic plugin
 ensure_key wordpress wordpress-oidc client-secret "$(get_key authentik authentik-bootstrap wordpress-client-secret)"
 
+# FortiCNAPP credentials for GitLab CI (same LW_* set as the IDE): GitLab's
+# bootstrap turns them into demo-apps group CI/CD variables when it starts, so
+# restart GitLab (a few minutes) when they change on a running cluster
+if kubectl apply -f - <<'YAML' | grep -q configured; then
+${gitlab_lw_secret}
+YAML
+  kubectl -n gitlab delete pod -l app.kubernetes.io/name=gitlab --ignore-not-found
+fi
+
 # FortiCNAPP credentials for the IDE shell (LW_* env, only the lw_* Terraform
 # variables that are set). Client-side apply also drops keys of variables that
 # were unset since. A running IDE pod only sees env changes after a restart.

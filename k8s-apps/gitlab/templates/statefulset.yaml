@@ -39,6 +39,10 @@ spec:
             - name: GITLAB_DEMO_TOKEN
               valueFrom:
                 secretKeyRef: { name: gitlab-bootstrap, key: demo-token }
+          # FortiCNAPP LW_* credentials (optional, node bootstrap from the lw_*
+          # Terraform variables) -> demo-apps group CI/CD variables
+          envFrom:
+            - secretRef: { name: gitlab-forticnapp, optional: true }
           ports:
             - { name: http, containerPort: 80 }
             - { name: registry, containerPort: 5050 }

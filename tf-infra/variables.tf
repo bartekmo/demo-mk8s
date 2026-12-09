@@ -101,6 +101,14 @@ variable "lw_subaccount" {
   default     = null
 }
 
+variable "lw_inline_token" {
+  type        = string
+  description = "Token for inline vulnerability scanner"
+  nullable    = true
+  default     = null
+  sensitive   = true
+}
+
 variable "project_id" {
   type = string
 }

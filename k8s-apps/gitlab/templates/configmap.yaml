@@ -190,4 +190,41 @@ data:
       log "#{project.full_path} CI variable DEPLOY_TOKEN set"
     end
 
+    # FortiCNAPP credentials (same LW_* set as the IDE shell), shared by every
+    # demo-apps project as group CI/CD variables. Secrets and tokens are masked
+    # and hidden (value never shown in the UI again). Removed when no longer
+    # provided. key => secret?
+    LW_VARS = {
+      "LW_ACCOUNT" => false, "LW_SUBACCOUNT" => false, "LW_API_KEY" => false,
+      "LW_API_SECRET" => true, "LW_ACCOUNT_NAME" => false, "LW_ACCESS_TOKEN" => true
+    }
+    can_hide = Ci::GroupVariable.column_names.include?("hidden")
+    LW_VARS.each do |key, secret|
+      value = ENV[key].to_s
+      var = group.variables.find_by(key: key)
+      if value.empty?
+        var&.destroy!
+        log "demo-apps CI variable #{key}: not provided"
+        next
+      end
+      # "hidden" can only be chosen when a variable is created
+      if var && can_hide && var.hidden != secret
+        var.destroy!
+        var = nil
+      end
+      attrs = { value: value, masked: secret, protected: false }
+      attrs[:hidden] = secret if can_hide && var.nil?
+      begin
+        var ? var.update!(attrs) : group.variables.create!(attrs.merge(key: key))
+      rescue ActiveRecord::RecordInvalid => e
+        raise unless secret
+        # value not maskable (characters/length): plain, still not public
+        attrs.merge!(masked: false)
+        attrs.delete(:hidden)
+        var ? var.update!(attrs) : group.variables.create!(attrs.merge(key: key))
+        log "demo-apps CI variable #{key}: could not mask/hide (#{e.message})"
+      end
+      log "demo-apps CI variable #{key} set#{' (masked, hidden)' if secret}"
+    end
+
     log "demo bootstrap done"
