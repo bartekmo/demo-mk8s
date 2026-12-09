@@ -19,6 +19,7 @@ RUN set -eux; \
   kubectl version --client; argocd version --client --short; glab version
 
 RUN curl https://raw.githubusercontent.com/lacework/go-sdk/main/cli/install.sh | bash
+RUN curl -L https://github.com/lacework/lacework-vulnerability-scanner/releases/latest/download/lw-scanner-linux-amd64 -o /usr/local/bin/lw-scanner && chmod +x /usr/local/bin/lw-scanner
 
 USER coder
 # extensions live in the (persistent) home volume at runtime, so they are
