@@ -114,12 +114,32 @@ data:
       project = Project.find_by_full_path("#{group.full_path}/#{path}")
       unless project
         params = { name: path, path: path, namespace_id: group.id, visibility_level: visibility }
-        params.merge!(import_url: import_url, import_type: "git") if import_url
+        if import_url
+          params.merge!(import_url: import_url, import_type: "git")
+          if defined?(IMPORT_SOURCE_ENABLED_AT) && (wait = IMPORT_SOURCE_ENABLED_AT + 75 - Time.now) > 0
+            log "waiting #{wait.round}s for workers to see the enabled import source"
+            sleep wait
+          end
+        end
         project = Projects::CreateService.new(owner, params).execute
         raise "project #{path}: #{project.errors.full_messages.join(', ')}" unless project.persisted?
         log "project #{project.full_path} created#{" (importing #{import_url})" if import_url}"
       end
-      log "project #{project.full_path} import: #{project.import_status}" if import_url
+      if import_url
+        log "project #{project.full_path} import: #{project.import_status}"
+        state = project.import_state
+        # a failed import leaves an empty project behind: retry it (also
+        # covers the "import source disabled" race on older clusters)
+        if project.import_status == "failed" && project.empty_repo?
+          log "project #{project.full_path} last import error: #{state&.last_error}"
+          begin
+            state.schedule
+            log "project #{project.full_path} import re-scheduled: #{project.reload.import_status}"
+          rescue => e
+            log "project #{project.full_path} import retry failed: #{e.message}"
+          end
+        end
+      end
       if seed_dir && project.empty_repo? && Dir.exist?(seed_dir)
         files = Dir.children(seed_dir).reject { |f| f.start_with?("..") }
                    .select { |f| File.file?(File.join(seed_dir, f)) }.sort
@@ -141,7 +161,14 @@ data:
     log "sign-up disabled"
     # "Repository by URL" import (used for demo-apps/wordpress)
     sources = ApplicationSetting.current.import_sources
-    ApplicationSetting.current.update!(import_sources: sources + ["git"]) unless sources.include?("git")
+    unless sources.include?("git")
+      ApplicationSetting.current.update!(import_sources: sources + ["git"])
+      # Sidekiq workers cache instance settings in memory (~1 min); an import
+      # started before they see the change fails with "git import source is
+      # disabled" (see ensure_project)
+      IMPORT_SOURCE_ENABLED_AT = Time.now
+      log "import source 'git' (repository by URL) enabled"
+    end
 
     # --- runner registration token (create_runner only, used by gitlab-runner app) ---
     seed_token(root, "runner-bootstrap", %w[create_runner], ENV["GITLAB_RUNNER_BOOTSTRAP_TOKEN"])
