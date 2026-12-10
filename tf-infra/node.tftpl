@@ -208,6 +208,9 @@ for i in $(seq 36); do
   echo "waiting for the platform ApplicationSet to release the old mariadb app..."
   sleep 5
 done
+#  - single ApplicationSet "demo-apps" (all projects) -> one per project: delete
+#    it without its apps; the new ApplicationSets adopt the apps of the same names
+kubectl -n argocd delete applicationset demo-apps --cascade=orphan --ignore-not-found
 kubectl apply -f - <<'YAML'
 ${argocd_gitlab_appset}
 YAML

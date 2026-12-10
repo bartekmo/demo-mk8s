@@ -61,7 +61,8 @@ locals {
   }
 
   # GitLab projects with demo app code: Argo CD deploys every deploy/<app>/
-  # directory (Helm chart) of each one (k8s-bootstrap/argocd-gitlab-appset)
+  # directory (Helm chart) of each one, via one ApplicationSet per project
+  # named demo-apps-<project basename> (k8s-bootstrap/argocd-gitlab-appset)
   gitlab_appset_repos = [
     { project = "demo-apps/mariadb", revision = "main" },
     { project = "demo-apps/wordpress", revision = "trunk" },
@@ -257,11 +258,17 @@ resource "google_compute_instance" "mk8s" {
         gitlab_ssh_ip = local.gitlab_ssh_ip
         gitlab_apps   = keys(local.gitlab_apps)
       })
-      argocd_gitlab_appset = templatefile("${path.module}/../k8s-bootstrap/argocd-gitlab-appset.yaml.tftpl", {
-        repos      = local.gitlab_appset_repos
-        gitlab_url = "http://gitlab.gitlab.svc.cluster.local"
-        dns_root   = var.dns_root
-      })
+      # one ApplicationSet per project: one that is not readable yet (e.g.
+      # wordpress still importing) must not hold back the others (mariadb)
+      argocd_gitlab_appset = join("\n---\n", [
+        for r in local.gitlab_appset_repos : templatefile("${path.module}/../k8s-bootstrap/argocd-gitlab-appset.yaml.tftpl", {
+          name       = basename(r.project)
+          project    = r.project
+          revision   = r.revision
+          gitlab_url = "http://gitlab.gitlab.svc.cluster.local"
+          dns_root   = var.dns_root
+        })
+      ])
       argocd_gitlab_apps = join("\n---\n", [
         for name, app in local.gitlab_apps : templatefile("${path.module}/../k8s-bootstrap/argocd-gitlab-app.yaml.tftpl", {
           name               = name

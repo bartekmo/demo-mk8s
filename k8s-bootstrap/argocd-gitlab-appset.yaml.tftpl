@@ -1,40 +1,34 @@
-# Demo apps whose code lives in GitLab (group demo-apps): one Argo CD app per
-# deploy/<app>/ directory (a Helm chart) of each listed project. App name =
-# namespace = <app>. An optional deploy/<app>/image.yaml (written by the
-# project's CI) is layered on top of the chart's values.yaml.
-# Projects are read via GitLab's in-cluster address (public, no credentials).
-# Until GitLab and a project exist, or before a project has a deploy/ directory
-# (e.g. demo-apps/wordpress until the demo user's first push), it yields no apps.
+# Demo app code in GitLab project ${project} (group demo-apps): one Argo CD
+# app per deploy/<app>/ directory (a Helm chart). App name = namespace = <app>.
+# An optional deploy/<app>/image.yaml (written by the project's CI) is layered
+# on top of the chart's values.yaml.
+# The project is read via GitLab's in-cluster address (public, no credentials).
+# One ApplicationSet per project (rendered by Terraform): a project that is not
+# readable yet (GitLab starting, demo-apps/wordpress still importing) only
+# holds back its own apps. Until then, or while the project has no deploy/
+# directory (wordpress until the demo user's first push), it yields no apps.
 apiVersion: argoproj.io/v1alpha1
 kind: ApplicationSet
 metadata:
-  name: demo-apps
+  name: demo-apps-${name}
   namespace: argocd
 spec:
   goTemplate: true
   goTemplateOptions: ["missingkey=error"]
   generators:
-    - matrix:
-        generators:
-          - list:
-              elements:
-%{ for r in repos ~}
-                - project: ${r.project}
-                  revision: ${r.revision}
-%{ endfor ~}
-          - git:
-              repoURL: '${gitlab_url}/{{.project}}.git'
-              revision: '{{.revision}}'
-              directories:
-                - path: deploy/*
+    - git:
+        repoURL: '${gitlab_url}/${project}.git'
+        revision: '${revision}'
+        directories:
+          - path: deploy/*
   template:
     metadata:
       name: '{{.path.basename}}'
     spec:
       project: default
       source:
-        repoURL: '${gitlab_url}/{{.project}}.git'
-        targetRevision: '{{.revision}}'
+        repoURL: '${gitlab_url}/${project}.git'
+        targetRevision: '${revision}'
         path: '{{.path.path}}'
         helm:
           releaseName: '{{.path.basename}}'

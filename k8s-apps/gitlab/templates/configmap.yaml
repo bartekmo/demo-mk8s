@@ -67,12 +67,19 @@ data:
     ]
 
   # Runs in the background next to GitLab and applies the demo bootstrap
-  # (bootstrap.rb) once GitLab is ready. Re-applied on every start.
+  # (bootstrap.rb) once GitLab is ready. Re-applied on every start, and retried
+  # until it completes (every step is idempotent): a transient error right
+  # after readiness must not leave the demo half-configured.
   post-start.sh: |
     #!/bin/bash
     until curl -sf -o /dev/null http://localhost/-/readiness; do sleep 15; done
-    echo "post-start: running demo bootstrap"
-    gitlab-rails runner /opt/post-start/bootstrap.rb
+    for i in $(seq 20); do
+      echo "post-start: running demo bootstrap (attempt $i)"
+      gitlab-rails runner /opt/post-start/bootstrap.rb && exit 0
+      echo "post-start: demo bootstrap failed, retrying in 30s"
+      sleep 30
+    done
+    echo "post-start: demo bootstrap FAILED, giving up"
 
   # Idempotent: creates what is missing, leaves existing objects alone.
   # Token values come from Secret gitlab-bootstrap (generated in-cluster by the
@@ -107,10 +114,11 @@ data:
       log "#{name} token seeded for #{user.username}"
     end
 
-    # seed_dir: commit these files into an empty repo
-    # import_url: import the repository (with history) instead; runs in
-    #             Sidekiq, creates no commit of its own and triggers no pipeline
-    def ensure_project(group, owner, path, visibility, seed_dir: nil, import_url: nil)
+    # Creates the project (empty unless import_url) - seeding is a separate step
+    # (seed_project), so CI variables can be set before the first commit.
+    # import_url: import the repository (with history); runs in Sidekiq,
+    #             creates no commit of its own and triggers no pipeline
+    def ensure_project(group, owner, path, visibility, import_url: nil)
       project = Project.find_by_full_path("#{group.full_path}/#{path}")
       unless project
         params = { name: path, path: path, namespace_id: group.id, visibility_level: visibility }
@@ -140,18 +148,31 @@ data:
           end
         end
       end
-      if seed_dir && project.empty_repo? && Dir.exist?(seed_dir)
-        files = Dir.children(seed_dir).reject { |f| f.start_with?("..") }
-                   .select { |f| File.file?(File.join(seed_dir, f)) }.sort
-        # ConfigMap keys can't contain "/": "deploy__x.yaml" -> "deploy/x.yaml"
-        actions = files.map do |f|
-          { action: :create, file_path: f.gsub("__", "/"), content: File.read(File.join(seed_dir, f)) }
-        end
-        project.repository.commit_files(owner, branch_name: project.default_branch_or_main,
-                                        message: "Initial #{path} scaffold", actions: actions)
-        log "project #{project.full_path} seeded: #{files.join(', ')}"
-      end
       project
+    end
+
+    # Commits the files of seed_dir into the project while its repo is still
+    # empty. The commit triggers the project's first pipeline, whose rules are
+    # evaluated right then: everything the pipeline reads (CI variables) must
+    # be in place before this is called.
+    def seed_project(project, owner, seed_dir)
+      return unless project.empty_repo? && Dir.exist?(seed_dir)
+      files = Dir.children(seed_dir).reject { |f| f.start_with?("..") }
+                 .select { |f| File.file?(File.join(seed_dir, f)) }.sort
+      # ConfigMap keys can't contain "/": "deploy__x.yaml" -> "deploy/x.yaml"
+      actions = files.map do |f|
+        { action: :create, file_path: f.gsub("__", "/"), content: File.read(File.join(seed_dir, f)) }
+      end
+      project.repository.commit_files(owner, branch_name: project.default_branch_or_main,
+                                      message: "Initial #{project.path} scaffold", actions: actions)
+      log "project #{project.full_path} seeded: #{files.join(', ')}"
+    end
+
+    # CI "deploy" jobs commit the new image tag to the project's deploy/ values
+    def set_deploy_token(project)
+      var = project.variables.find_or_initialize_by(key: "DEPLOY_TOKEN")
+      var.update!(value: ENV["GITLAB_DEMO_TOKEN"].to_s, masked: true, protected: false)
+      log "#{project.full_path} CI variable DEPLOY_TOKEN set"
     end
 
     root = User.find_by_username!("root")
@@ -202,26 +223,10 @@ data:
     end
     group.add_member(demo, Gitlab::Access::OWNER) unless group.member?(demo, Gitlab::Access::OWNER)
 
-    # --- projects ---
-    codeshell = ensure_project(group, demo, "codeshell", Gitlab::VisibilityLevel::PUBLIC,
-                               seed_dir: "/opt/seed/codeshell")
-    # upstream WordPress with history; the IDE prepares (but does not commit)
-    # the switch from GitHub CI to the GitLab build, see k8s-apps/code-server
-    # shared database for the demo apps (Helm chart in deploy/mariadb)
-    ensure_project(group, demo, "mariadb", Gitlab::VisibilityLevel::PUBLIC,
-                   seed_dir: "/opt/seed/mariadb")
-    wordpress = ensure_project(group, demo, "wordpress", Gitlab::VisibilityLevel::PUBLIC,
-                               import_url: "https://github.com/WordPress/wordpress-develop.git")
-
-    # CI "deploy" jobs commit the new image tag to the project's deploy/ values
-    [codeshell, wordpress].each do |project|
-      var = project.variables.find_or_initialize_by(key: "DEPLOY_TOKEN")
-      var.update!(value: ENV["GITLAB_DEMO_TOKEN"].to_s, masked: true, protected: false)
-      log "#{project.full_path} CI variable DEPLOY_TOKEN set"
-    end
-
     # FortiCNAPP credentials (same LW_* set as the IDE shell), shared by every
-    # demo-apps project as group CI/CD variables. Secrets and tokens are masked
+    # demo-apps project as group CI/CD variables. Set before any project is
+    # seeded: codeshell's first pipeline (seed commit) evaluates its rules and
+    # runs its scan jobs with them. Secrets and tokens are masked
     # and hidden (value never shown in the UI again). Removed when no longer
     # provided. key => secret?
     LW_VARS = {
@@ -255,6 +260,40 @@ data:
         log "demo-apps CI variable #{key}: could not mask/hide (#{e.message})"
       end
       log "demo-apps CI variable #{key} set#{' (masked, hidden)' if secret}"
+    end
+
+    # --- projects ---
+    # Order matters: CI variables first, then the seed commit (= first pipeline)
+    codeshell = ensure_project(group, demo, "codeshell", Gitlab::VisibilityLevel::PUBLIC)
+    set_deploy_token(codeshell)
+    seed_project(codeshell, demo, "/opt/seed/codeshell")
+    # shared database for the demo apps (Helm chart in deploy/mariadb)
+    mariadb = ensure_project(group, demo, "mariadb", Gitlab::VisibilityLevel::PUBLIC)
+    seed_project(mariadb, demo, "/opt/seed/mariadb")
+    # upstream WordPress with history; the IDE prepares (but does not commit)
+    # the switch from GitHub CI to the GitLab build, see k8s-apps/code-server.
+    # Last: it may wait for the import source to be enabled (see above). The
+    # import triggers no pipeline; the first one runs on the demo user's push.
+    wordpress = ensure_project(group, demo, "wordpress", Gitlab::VisibilityLevel::PUBLIC,
+                               import_url: "https://github.com/WordPress/wordpress-develop.git")
+    set_deploy_token(wordpress)
+
+    # Recovery: codeshell has never built and its last pipeline failed (e.g. it
+    # ran before the CI variables existed on clusters bootstrapped by an older
+    # version of this script): run it again, rules re-evaluated with the
+    # variables now in place. No-op once any codeshell build has succeeded.
+    begin
+      ref = codeshell.default_branch_or_main
+      pipelines = codeshell.ci_pipelines.where(ref: ref)
+      last = pipelines.order(id: :desc).first
+      if last && last.status == "failed" && !pipelines.where(status: "success").exists?
+        result = Ci::CreatePipelineService.new(codeshell, demo, ref: ref).execute(:web)
+        pipeline = result.respond_to?(:payload) ? result.payload : result
+        log "#{codeshell.full_path}: pipeline #{last.id} failed and no build succeeded yet - " \
+            "started pipeline #{pipeline.try(:id)} (#{pipeline.try(:status)})"
+      end
+    rescue => e
+      log "#{codeshell.full_path}: could not re-run the pipeline (#{e.message})"
     end
 
     log "demo bootstrap done"
