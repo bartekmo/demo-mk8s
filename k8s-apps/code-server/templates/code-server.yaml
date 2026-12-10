@@ -13,9 +13,11 @@
 - name: GITLAB_WORKFLOW_TOKEN
   valueFrom:
     secretKeyRef: { name: {{ .Values.gitlab.tokenSecret }}, key: token }
-# git config via environment: token credential helper + identity
+# git config via environment: token credential helper + identity, and GitLab
+# SSH URLs (glab's default, copied clone URLs) rewritten to HTTPS: the shell
+# has the token, not an SSH key
 - name: GIT_CONFIG_COUNT
-  value: "3"
+  value: "5"
 - name: GIT_CONFIG_KEY_0
   value: credential.https://gitlab.{{ $dns }}.helper
 - name: GIT_CONFIG_VALUE_0
@@ -28,6 +30,14 @@
   value: user.email
 - name: GIT_CONFIG_VALUE_2
   value: demo@{{ $dns }}
+- name: GIT_CONFIG_KEY_3
+  value: url.https://gitlab.{{ $dns }}/.insteadOf
+- name: GIT_CONFIG_VALUE_3
+  value: "git@gitlab.{{ $dns }}:"
+- name: GIT_CONFIG_KEY_4
+  value: url.https://gitlab.{{ $dns }}/.insteadOf
+- name: GIT_CONFIG_VALUE_4
+  value: "ssh://git@gitlab.{{ $dns }}/"
 {{- end }}
 apiVersion: v1
 kind: PersistentVolumeClaim
