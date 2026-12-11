@@ -1,0 +1,6 @@
+apiVersion: v2
+name: zabbix
+description: Zabbix server and (intentionally vulnerable) web frontend, using the shared MariaDB
+type: application
+version: 0.1.0
+appVersion: "7.0.25"

@@ -1,0 +1,116 @@
+# Scripts of the web pod's "setup" init container
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zabbix-setup
+data:
+  # Everything here happens before the frontend is reachable from outside
+  setup.sh: |
+    #!/bin/bash
+    set -u
+    export MYSQL_PWD="$MYSQL_PASSWORD"
+    sql() { mysql -N -h "$DB_SERVER_HOST" -u "$MYSQL_USER" "$MYSQL_DATABASE" -e "$1"; }
+
+    # 1. wait for the server's schema import, replace Admin's default password.
+    #    A password changed later in the UI is kept.
+    until current=$(sql "SELECT passwd FROM users WHERE username='Admin'" 2>/dev/null) && [ -n "$current" ]; do
+      echo "setup: waiting for the Zabbix database..."; sleep 5
+    done
+    export current
+    if php -r 'exit(password_verify("zabbix", getenv("current")) ? 0 : 1);'; then
+      hash=$(php -r 'echo password_hash(getenv("ADMIN_PASSWORD"), PASSWORD_BCRYPT);')
+      sql "UPDATE users SET passwd='$hash' WHERE username='Admin'" || exit 1
+      echo "setup: default password of Admin replaced"
+    fi
+
+    # 2. authentik's signing certificate (public), from its SAML metadata. Gives
+    #    up after 15 minutes: Zabbix then starts without working SSO (Admin can
+    #    still log in) until the pod is restarted.
+    for i in $(seq 90); do
+      cert=$(curl -sfL -m 10 -H "Host: $IDP_HOST" -H "X-Forwarded-Proto: https" "$IDP_METADATA_URL" \
+        | tr -d '\n' | sed -n 's/.*<\(ds:\)\{0,1\}X509Certificate>\([^<]*\)<.*/\2/p' | tr -d ' ')
+      [ -n "$cert" ] && break
+      echo "setup: waiting for authentik..."; sleep 10
+    done
+    if [ -n "$cert" ]; then
+      { echo "-----BEGIN CERTIFICATE-----"; echo "$cert" | fold -w 64; echo "-----END CERTIFICATE-----"; } > /sso/idp.crt
+      echo "setup: authentik certificate stored"
+    else
+      echo "setup: WARNING: no certificate from authentik, SSO will not work"
+    fi
+
+    # 3. run the frontend inside this container just for its API
+    docker-entrypoint.sh > /tmp/frontend.log 2>&1 &
+    for i in $(seq 60); do
+      curl -sf -o /dev/null http://localhost:8080/ && break
+      [ "$i" = 60 ] && { tail -20 /tmp/frontend.log; echo "setup: frontend did not start"; exit 1; }
+      sleep 2
+    done
+    php /setup/setup.php
+
+  # Idempotent. SAML settings always follow the chart; an existing user is kept.
+  setup.php: |
+    <?php
+    function api(string $method, array $params, ?string $token = null): array {
+        $headers = ['Content-Type: application/json-rpc'];
+        if ($token !== null) {
+            $headers[] = 'Authorization: Bearer '.$token;
+        }
+        $response = file_get_contents('http://localhost:8080/api_jsonrpc.php', false, stream_context_create(['http' => [
+            'method' => 'POST',
+            'header' => $headers,
+            'content' => json_encode(['jsonrpc' => '2.0', 'method' => $method, 'params' => $params, 'id' => 1])
+        ]]));
+        return json_decode((string) $response, true) ?? ['error' => ['data' => 'invalid response']];
+    }
+    function call(string $method, array $params, string $token) {
+        $response = api($method, $params, $token);
+        if (!array_key_exists('result', $response)) {
+            echo "setup: $method failed: ".json_encode($response['error'] ?? null)."\n";
+            exit(1);
+        }
+        return $response['result'];
+    }
+
+    $login = api('user.login', ['username' => 'Admin', 'password' => getenv('ADMIN_PASSWORD')]);
+    if (!isset($login['result'])) {
+        // password changed in the UI: what was set up earlier stays in place
+        echo "setup: can't log in as Admin (password changed?), SSO settings left as they are\n";
+        exit(0);
+    }
+    $token = $login['result'];
+
+    $saml = [
+        'idp_entityid' => getenv('IDP_ENTITY_ID'),
+        'sso_url' => getenv('IDP_ENTITY_ID'),
+        'sp_entityid' => getenv('SP_ENTITY_ID'),
+        'username_attribute' => 'http://schemas.goauthentik.io/2021/02/saml/username',
+        'nameid_format' => 'urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified',
+        'sign_assertions' => 1
+    ];
+    // Zabbix allows a single SAML directory (idp_type 2)
+    $existing = call('userdirectory.get', ['output' => ['userdirectoryid'], 'filter' => ['idp_type' => 2]], $token);
+    if ($existing) {
+        call('userdirectory.update', ['userdirectoryid' => $existing[0]['userdirectoryid']] + $saml, $token);
+    }
+    else {
+        call('userdirectory.create', ['idp_type' => 2] + $saml, $token);
+    }
+    call('authentication.update', ['saml_auth_enabled' => 1], $token);
+    echo "setup: SAML login via authentik enabled\n";
+
+    $username = getenv('SSO_USER');
+    if (!call('user.get', ['output' => ['userid'], 'filter' => ['username' => $username]], $token)) {
+        $role = call('role.get', ['output' => ['roleid'], 'filter' => ['name' => 'Super admin role']], $token);
+        $group = call('usergroup.get', ['output' => ['usrgrpid'], 'filter' => ['name' => 'Zabbix administrators']], $token);
+        call('user.create', [
+            'username' => $username,
+            'roleid' => $role[0]['roleid'],
+            'usrgrps' => [['usrgrpid' => $group[0]['usrgrpid']]],
+            // random and never shown: this user logs in through authentik
+            'passwd' => bin2hex(random_bytes(24))
+        ], $token);
+        echo "setup: user $username created\n";
+    }
+    api('user.logout', [], $token);
+    echo "setup: done\n";

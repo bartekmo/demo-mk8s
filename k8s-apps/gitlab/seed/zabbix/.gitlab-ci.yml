@@ -1,0 +1,112 @@
+# push_scan:  FortiCNAPP source code scan (SCA + IaC) of this repository
+# build:      Zabbix web image with rootless BuildKit -> this project's
+#             container registry
+# image-scan: FortiCNAPP inline scanner on the pushed image; results are saved
+#             to the FortiCNAPP console. Runs when the demo-apps group has
+#             LW_ACCOUNT_NAME and LW_ACCESS_TOKEN (Terraform lw_account /
+#             lw_inline_token).
+# deploy:     point the app at the new image by writing
+#             deploy/zabbix/image.yaml next to the Helm chart (Argo CD layers
+#             it on top of the chart's values.yaml)
+#
+# The scans only report: the image is vulnerable on purpose, so both scan jobs
+# have allow_failure. Findings show up as a warning, never as a failed pipeline.
+stages: [security-scan, build, image-scan, deploy]
+
+include:
+  - remote: 'https://gitlab.com/lacework-security/code-security/code-security-gitlab/-/raw/main/lacework-code-security.yaml'
+
+# Same scan as the template's, but with the scanner's exit code passed on, so
+# that findings turn the job orange
+push_scan:
+  allow_failure: true
+  script:
+    - |
+      git config --global --add safe.directory "$(pwd)"
+      export CI_PLATFORM=gitlab SCAN_TARGET=scan
+      rc=0
+      /unified-codesec.sh scan || rc=$?
+      cp /tmp/scan-results/sca/sca-scan.json output-gitlab.json 2>/dev/null || true
+      cp /tmp/scan-results/iac/iac-scan.json iac-scan.json 2>/dev/null || true
+      echo "Code security scan finished (exit $rc) - report only, the pipeline continues"
+      exit "$rc"
+  # replaces the template's artifacts, so its reports are repeated here
+  artifacts:
+    when: always
+    paths: [output-gitlab.json, iac-scan.json]
+    reports:
+      dependency_scanning: output-gitlab.json
+      sast: output-gitlab.json
+
+build:
+  stage: build
+  image:
+    name: moby/buildkit:v0.35.1-rootless
+    entrypoint: [""]
+  variables:
+    BUILDKITD_FLAGS: --oci-worker-no-process-sandbox
+  before_script:
+    - mkdir -p ~/.docker
+    - echo "{\"auths\":{\"$CI_REGISTRY\":{\"auth\":\"$(printf '%s:%s' "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" | base64 | tr -d '\n')\"}}}" > ~/.docker/config.json
+  script:
+    - >
+      buildctl-daemonless.sh build
+      --frontend dockerfile.v0
+      --local context=.
+      --local dockerfile=.
+      --output type=image,\"name=$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA,$CI_REGISTRY_IMAGE:latest\",push=true
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+
+image-scan:
+  stage: image-scan
+  image: debian:stable-slim
+  needs: [build]
+  allow_failure: true
+  variables:
+    LW_SCANNER_DISABLE_UPDATES: "true"
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl > /dev/null
+    - curl -fsSL -o /usr/local/bin/lw-scanner https://github.com/lacework/lacework-vulnerability-scanner/releases/latest/download/lw-scanner-linux-amd64
+    - chmod +x /usr/local/bin/lw-scanner
+  # job token = read access to this project's registry
+  script:
+    - >
+      lw-scanner image evaluate "$CI_REGISTRY_IMAGE" "$CI_COMMIT_SHORT_SHA"
+      --docker-server "$CI_REGISTRY"
+      --docker-username "$CI_REGISTRY_USER"
+      --docker-password "$CI_REGISTRY_PASSWORD"
+      --ci-build --build-id "$CI_PIPELINE_ID" --build-plan "$CI_PROJECT_PATH"
+      --save
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $LW_ACCOUNT_NAME && $LW_ACCESS_TOKEN
+
+# Needs only the build: doesn't wait for the image scan.
+# Commits via the API with DEPLOY_TOKEN (masked CI variable, set by the
+# cluster bootstrap); "[skip ci]" keeps this commit from triggering a pipeline.
+deploy:
+  stage: deploy
+  image: alpine:3
+  needs: [build]
+  variables:
+    VALUES_FILE: deploy/zabbix/image.yaml
+  script:
+    - apk add --no-cache curl
+    - |
+      printf 'image:\n  repository: "%s"\n  tag: "%s"\n' "$CI_REGISTRY_IMAGE" "$CI_COMMIT_SHORT_SHA" > "$VALUES_FILE"
+      cat "$VALUES_FILE"
+      url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/repository/files/$(echo "$VALUES_FILE" | sed 's|/|%2F|g')"
+      # create on the first deploy, update afterwards
+      if curl -sf -o /dev/null -H "PRIVATE-TOKEN: $DEPLOY_TOKEN" "$url?ref=$CI_DEFAULT_BRANCH"; then
+        method=PUT
+      else
+        method=POST
+      fi
+      curl --fail-with-body -sS -X "$method" \
+        -H "PRIVATE-TOKEN: $DEPLOY_TOKEN" \
+        --data-urlencode "branch=$CI_DEFAULT_BRANCH" \
+        --data-urlencode "commit_message=Deploy zabbix $CI_COMMIT_SHORT_SHA [skip ci]" \
+        --data-urlencode "content@$VALUES_FILE" \
+        "$url"
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH

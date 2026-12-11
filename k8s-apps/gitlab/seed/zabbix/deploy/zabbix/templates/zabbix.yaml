@@ -1,0 +1,175 @@
+{{- $dns := required "global.dnsRoot is required" .Values.global.dnsRoot -}}
+{{- define "zabbix.dbEnv" -}}
+- name: DB_SERVER_HOST
+  value: {{ .Values.db.host | quote }}
+- name: MYSQL_DATABASE
+  value: {{ .Values.db.name | quote }}
+- name: MYSQL_USER
+  value: {{ .Values.db.user | quote }}
+- name: MYSQL_PASSWORD
+  valueFrom:
+    secretKeyRef: { name: {{ .Values.db.passwordSecret }}, key: {{ .Values.db.passwordKey }} }
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zabbix-server
+  labels:
+    app.kubernetes.io/name: zabbix-server
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate # only one server may use the database
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zabbix-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zabbix-server
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: server
+          image: {{ .Values.server.image }}
+          env:
+            {{- include "zabbix.dbEnv" . | nindent 12 }}
+          ports:
+            - { name: trapper, containerPort: 10051 }
+          # the first start imports the database schema. A restart in the middle
+          # would leave it incomplete, so allow up to 30 minutes.
+          startupProbe:
+            tcpSocket: { port: trapper }
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            tcpSocket: { port: trapper }
+          livenessProbe:
+            tcpSocket: { port: trapper }
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.server.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zabbix-server
+spec:
+  selector:
+    app.kubernetes.io/name: zabbix-server
+  ports:
+    - { name: trapper, port: 10051, targetPort: trapper }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zabbix-web
+  labels:
+    app.kubernetes.io/name: zabbix-web
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zabbix-web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zabbix-web
+      annotations:
+        # re-run the setup when its scripts change
+        checksum/setup: {{ include (print $.Template.BasePath "/setup.yaml") . | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        # The frontend is public, so everything that must be in place before it is
+        # reachable happens here: replace Admin's default password, set up the
+        # login via authentik (see setup.yaml)
+        - name: setup
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+          env:
+            {{- include "zabbix.dbEnv" . | nindent 12 }}
+            - name: ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.admin.passwordSecret }}, key: {{ .Values.admin.passwordKey }} }
+            - name: SSO_USER
+              value: {{ .Values.sso.user | quote }}
+            - name: SP_ENTITY_ID
+              value: {{ .Values.sso.clientId | quote }}
+            # entity ID and login URL
+            - name: IDP_ENTITY_ID
+              value: https://auth.{{ $dns }}/application/saml/{{ .Values.sso.clientId }}/
+            - name: IDP_HOST
+              value: auth.{{ $dns }}
+            - name: IDP_METADATA_URL
+              value: {{ .Values.sso.internalUrl }}/application/saml/{{ .Values.sso.clientId }}/metadata/
+          command: [/bin/bash, /setup/setup.sh]
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: setup, mountPath: /setup }
+            - { name: sso, mountPath: /sso }
+      containers:
+        - name: web
+          image: {{ .Values.image.repository }}:{{ .Values.image.tag }}
+          env:
+            {{- include "zabbix.dbEnv" . | nindent 12 }}
+            - name: ZBX_SERVER_HOST
+              value: zabbix-server
+            - name: ZBX_SERVER_NAME
+              value: FortiCNAPP Demo
+            - name: ZBX_SSO_IDP_CERT
+              value: /sso/idp.crt
+            # public URL: TLS ends at Traefik, Zabbix itself only sees plain HTTP
+            - name: ZBX_SSO_SETTINGS
+              value: '{"baseurl": "https://zabbix.{{ $dns }}"}'
+          ports:
+            - { name: http, containerPort: 8080 }
+          readinessProbe:
+            httpGet: { path: /, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: http }
+            initialDelaySeconds: 30
+            periodSeconds: 30
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - { name: sso, mountPath: /sso, readOnly: true }
+      volumes:
+        - name: setup
+          configMap: { name: zabbix-setup }
+        - name: sso
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zabbix-web
+spec:
+  selector:
+    app.kubernetes.io/name: zabbix-web
+  ports:
+    - { name: http, port: 80, targetPort: http }
+---
+# public: no authentik middleware
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: zabbix
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: zabbix.{{ $dns }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service: { name: zabbix-web, port: { name: http } }
+  tls:
+    - hosts:
+        - zabbix.{{ $dns }}
+      secretName: zabbix-tls

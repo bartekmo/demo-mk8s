@@ -14,12 +14,13 @@ This demo includes a kuberenetes cluster based on microk8s deployed in GCP hosti
 
 ### Scenario
 
-Your GitLab has three projects in the **demo-apps** group:
+Your GitLab has four projects in the **demo-apps** group:
 - codeshell - single-file repository with a Dockerfile. Pushing it will automatically rebuild your terminal shell. Initial build is automatically triggered during deployment so you get a set of cli tools useful in this lab
 - wordpress - copy of wordpress repo. Initial state is with modified but **not committed** changes (Dockerfile, CI pipeline and the Helm chart in `deploy/wordpress`). Commit and push to trigger the first build and deployment - until then WordPress is not deployed at all.
 - mariadb - Helm chart of the database server shared by the demo apps (`deploy/mariadb`), deployed from the start
+- zabbix - **intentionally vulnerable** (PHP2Shell) Zabbix at https://zabbix.YOUR.DOMAIN: Dockerfile, CI pipeline with report-only source code and image scans, and Helm chart in `deploy/zabbix`. Built and deployed from the start, uses the shared mariadb. Log in as **demo** via authentik (tile, or *Sign in with Single Sign-On* on the login page); break-glass user *Admin*: see terraform output `get_zabbix_password`
 
-Argo CD deploys every `deploy/<app>/` directory of the mariadb and wordpress projects as app `<app>`, so all demo app code - application, image, pipeline and deployment - lives in GitLab.
+Argo CD deploys every `deploy/<app>/` directory of the mariadb, zabbix and wordpress projects as app `<app>`, so all demo app code - application, image, pipeline and deployment - lives in GitLab.
 
 ## Scanners
 

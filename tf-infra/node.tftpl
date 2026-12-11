@@ -130,6 +130,12 @@ ensure_key code-server code-server-gitlab token "$(get_key gitlab gitlab-bootstr
 ensure_key mariadb mariadb-bootstrap root-password "$(gen)"
 ensure_key mariadb mariadb-bootstrap wordpress-password "$(gen)"
 ensure_key wordpress wordpress-db password "$(get_key mariadb mariadb-bootstrap wordpress-password)"
+# Zabbix: DB user password (the app gets a copy; its chart creates the user) and
+# the password that replaces the default one of Zabbix's built-in user Admin
+# (break-glass; the demo user logs in through authentik)
+ensure_key mariadb mariadb-bootstrap zabbix-password "$(gen)"
+ensure_key zabbix zabbix-db password "$(get_key mariadb mariadb-bootstrap zabbix-password)"
+ensure_key zabbix zabbix-admin password "$(gen)"
 # WordPress: OIDC client secret (copy) for the OpenID Connect Generic plugin
 ensure_key wordpress wordpress-oidc client-secret "$(get_key authentik authentik-bootstrap wordpress-client-secret)"
 

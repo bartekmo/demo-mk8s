@@ -8,6 +8,16 @@ output "lb_ip" {
   value       = google_compute_global_address.lb.address
 }
 
+output "zabbix_url" {
+  description = "Intentionally vulnerable Zabbix (DNS: zabbix.<dns_root> -> lb_ip); log in as demo via authentik"
+  value       = "https://zabbix.${var.dns_root}"
+}
+
+output "get_zabbix_password" {
+  description = "Run on node-0 to read the password of Zabbix's break-glass user Admin"
+  value       = "microk8s kubectl -n zabbix get secret zabbix-admin -o jsonpath='{.data.password}' | base64 -d"
+}
+
 output "argocd_url" {
   description = "Argo CD UI (create DNS A record argocd.<dns_root> -> lb_ip)"
   value       = "https://argocd.${var.dns_root}"

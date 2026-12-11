@@ -270,6 +270,10 @@ data:
     # shared database for the demo apps (Helm chart in deploy/mariadb)
     mariadb = ensure_project(group, demo, "mariadb", Gitlab::VisibilityLevel::PUBLIC)
     seed_project(mariadb, demo, "/opt/seed/mariadb")
+    # intentionally vulnerable Zabbix: image, pipeline and Helm chart
+    zabbix = ensure_project(group, demo, "zabbix", Gitlab::VisibilityLevel::PUBLIC)
+    set_deploy_token(zabbix)
+    seed_project(zabbix, demo, "/opt/seed/zabbix")
     # upstream WordPress with history; the IDE prepares (but does not commit)
     # the switch from GitHub CI to the GitLab build, see k8s-apps/code-server.
     # Last: it may wait for the import source to be enabled (see above). The

@@ -1,0 +1,47 @@
+{{- with .Values.db }}
+# Creates Zabbix's database and user on the shared MariaDB. Runs before every
+# sync (PreSync) and is idempotent; the user only gets access to its own database.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: zabbix-db-init
+  namespace: {{ .init.namespace }}
+  annotations:
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 5
+  activeDeadlineSeconds: 3600 # MariaDB may still be starting
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: db-init
+          image: {{ .init.image }}
+          env:
+            - name: MYSQL_PWD
+              valueFrom:
+                secretKeyRef: { name: {{ .init.secret }}, key: {{ .init.rootPasswordKey }} }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ .init.secret }}, key: {{ .init.userPasswordKey }} }
+          command: [/bin/bash, -c]
+          args:
+            - |
+              set -eu
+              until mariadb -h {{ .host }} -u root -e 'SELECT 1' >/dev/null; do
+                echo "waiting for MariaDB..."; sleep 5
+              done
+              # character set and collation required by Zabbix
+              mariadb -h {{ .host }} -u root <<SQL
+              CREATE DATABASE IF NOT EXISTS {{ .name }} CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+              CREATE USER IF NOT EXISTS '{{ .user }}'@'%' IDENTIFIED BY '$DB_PASSWORD';
+              ALTER USER '{{ .user }}'@'%' IDENTIFIED BY '$DB_PASSWORD';
+              GRANT ALL PRIVILEGES ON {{ .name }}.* TO '{{ .user }}'@'%';
+              SQL
+              echo "database and user {{ .name }} ready"
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+{{- end }}

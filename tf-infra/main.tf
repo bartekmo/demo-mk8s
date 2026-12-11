@@ -65,6 +65,7 @@ locals {
   # named demo-apps-<project basename> (k8s-bootstrap/argocd-gitlab-appset)
   gitlab_appset_repos = [
     { project = "demo-apps/mariadb", revision = "main" },
+    { project = "demo-apps/zabbix", revision = "main" },
     { project = "demo-apps/wordpress", revision = "trunk" },
   ]
 
