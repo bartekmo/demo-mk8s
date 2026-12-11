@@ -25,5 +25,18 @@ restart the `zabbix-web` deployment.
 If SSO doesn't work, log in as `Admin`. The password is in Secret `zabbix-admin`
 (namespace `zabbix`) and replaces Zabbix's well-known default.
 
+## Monitoring
+
+Zabbix monitors the services of the cluster out of the box: one host per service
+in group "Demo cluster" (Monitoring > Hosts), with an alert per check. The list
+is `monitoring.services` in `deploy/zabbix/values.yaml`. Change it there and
+push; changes made to these hosts in the UI are overwritten on the next start of
+the web pod. Hosts you add yourself in the UI are left alone.
+
+The checks only test that services answer over the network. Zabbix has no access
+to the Kubernetes API, because whoever exploits it would get that access too.
+
+## Fixing the vulnerability
+
 To fix the vulnerability, change the tag in `Dockerfile` (and `image.tag` /
 `server.image` in `deploy/zabbix/values.yaml`) to a current 7.0 release and push.

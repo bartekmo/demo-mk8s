@@ -54,6 +54,69 @@ admin:
   passwordSecret: zabbix-admin
   passwordKey: password
 
+# What Zabbix monitors. The "setup" init container turns every entry into a
+# Zabbix host in the group "Demo cluster", with one check and one alert per line
+# in "checks". Hosts, checks and alerts follow this list on every deployment:
+# change them here, not in the UI. To monitor another service, add it and push.
+#   url:      HTTP(S) check; certificates are verified
+#   tcp:      host:port accepts connections
+#   status:   accepted HTTP status codes (default 200); redirects aren't followed
+#   interval: default 1m
+#   optional: only alert if the check has worked before (apps that may not be
+#             deployed yet)
+# Checks only use network access: Zabbix is vulnerable on purpose, so it gets no
+# credentials for the cluster or the apps.
+monitoring:
+  services:
+    - name: Argo CD
+      checks:
+        - { name: Server, url: "http://argocd-server.argocd.svc.cluster.local/healthz" }
+        - { name: Repo server, tcp: "argocd-repo-server.argocd.svc.cluster.local:8084" }
+        - { name: Application controller, tcp: "argocd-metrics.argocd.svc.cluster.local:8082" }
+        - { name: Public URL, url: "https://argocd.{{ .Values.global.dnsRoot }}/healthz", interval: 5m }
+    - name: authentik
+      checks:
+        - { name: Server, url: "http://authentik-server.authentik.svc.cluster.local/-/health/ready/", status: "200,204" }
+        - { name: PostgreSQL, tcp: "authentik-postgresql.authentik.svc.cluster.local:5432" }
+        - { name: Public URL, url: "https://auth.{{ .Values.global.dnsRoot }}/-/health/live/", status: "200,204", interval: 5m }
+    - name: GitLab
+      checks:
+        - { name: Readiness, url: "http://gitlab.gitlab.svc.cluster.local/-/readiness" }
+        # 401: the registry answers and asks for a login
+        - { name: Container registry, url: "http://gitlab.gitlab.svc.cluster.local:5050/v2/", status: "200,401" }
+        - { name: Git over SSH, tcp: "gitlab-ssh.gitlab.svc.cluster.local:22" }
+        - { name: Public URL, url: "https://gitlab.{{ .Values.global.dnsRoot }}/robots.txt", interval: 5m }
+        - { name: Public registry URL, url: "https://registry.{{ .Values.global.dnsRoot }}/v2/", status: "200,401", interval: 5m }
+    - name: IDE (code-server)
+      checks:
+        - { name: Server, url: "http://code-server.code-server.svc.cluster.local/healthz" }
+        # 302: authentik asks for a login
+        - { name: Public URL, url: "https://code.{{ .Values.global.dnsRoot }}/healthz", status: "200,302", interval: 5m }
+    - name: MariaDB
+      checks:
+        - { name: Server, tcp: "mariadb.mariadb.svc.cluster.local:3306" }
+    - name: WordPress
+      checks:
+        # 301: redirect to the public URL
+        - { name: Server, url: "http://wordpress.wordpress.svc.cluster.local/", status: "200,301,302", optional: true }
+        - { name: Public URL, url: "https://blog.{{ .Values.global.dnsRoot }}/", interval: 5m, optional: true }
+    - name: Zabbix
+      checks:
+        - { name: Frontend, url: "http://zabbix-web.zabbix.svc.cluster.local/" }
+        - { name: Server, tcp: "zabbix-server.zabbix.svc.cluster.local:10051" }
+        - { name: Public URL, url: "https://zabbix.{{ .Values.global.dnsRoot }}/", interval: 5m }
+    - name: nginx (default backend)
+      checks:
+        - { name: Server, url: "http://nginx.nginx.svc.cluster.local/" }
+    - name: cert-manager
+      checks:
+        - { name: Controller, tcp: "cert-manager.cert-manager.svc.cluster.local:9402" }
+        - { name: Webhook, tcp: "cert-manager-webhook.cert-manager.svc.cluster.local:443" }
+    - name: Kubernetes
+      checks:
+        - { name: API server, tcp: "kubernetes.default.svc.cluster.local:443" }
+        - { name: Cluster DNS, tcp: "kube-dns.kube-system.svc.cluster.local:53" }
+
 resources:
   requests:
     cpu: 50m

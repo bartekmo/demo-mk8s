@@ -17,7 +17,7 @@ Database server shared by the demo apps, deployed from the start from GitLab pro
 
 #### zabbix
 
-Intentionally vulnerable (PHP2Shell) Zabbix, public at https://zabbix.YOUR.DOMAIN. GitLab project demo-apps/zabbix holds the Dockerfile, the pipeline (scans only report, they never fail it) and the Helm chart in `deploy/zabbix`. It uses the shared mariadb: a job creates its database and user there before the deployment. To take it offline, delete `deploy/zabbix` in the GitLab project.
+Intentionally vulnerable (PHP2Shell) Zabbix, public at https://zabbix.YOUR.DOMAIN. GitLab project demo-apps/zabbix holds the Dockerfile, the pipeline (scans only report, they never fail it) and the Helm chart in `deploy/zabbix`. It uses the shared mariadb: a job creates its database and user there before the deployment. It monitors the other services out of the box (`monitoring.services` in the chart's values). To take it offline, delete `deploy/zabbix` in the GitLab project.
 
 #### codeshell
 

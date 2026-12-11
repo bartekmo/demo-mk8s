@@ -48,7 +48,12 @@ data:
     done
     php /setup/setup.php
 
-  # Idempotent. SAML settings always follow the chart; an existing user is kept.
+  # services to monitor (values: monitoring.services)
+  services.json: |
+    {{- tpl (toJson .Values.monitoring.services) . | nindent 4 }}
+
+  # Idempotent. SAML settings and monitored services always follow the chart; an
+  # existing user is kept.
   setup.php: |
     <?php
     function api(string $method, array $params, ?string $token = null): array {
@@ -66,10 +71,105 @@ data:
     function call(string $method, array $params, string $token) {
         $response = api($method, $params, $token);
         if (!array_key_exists('result', $response)) {
-            echo "setup: $method failed: ".json_encode($response['error'] ?? null)."\n";
-            exit(1);
+            throw new Exception("$method failed: ".json_encode($response['error'] ?? null));
         }
         return $response['result'];
+    }
+
+    // One host per service, imported as a Zabbix configuration file
+    function monitor(array $services, string $token): void {
+        $tag = ['tag' => 'managed-by', 'value' => 'zabbix-setup'];
+        $group = 'Demo cluster';
+        $hosts = $triggers = [];
+        foreach ($services as $service) {
+            $host = trim(preg_replace('/[^A-Za-z0-9._-]+/', ' ', $service['name']));
+            $items = $httptests = [];
+            foreach ($service['checks'] as $check) {
+                $delay = $check['interval'] ?? '1m';
+                if (isset($check['url'])) {
+                    $httptests[] = [
+                        'name' => $check['name'],
+                        'delay' => $delay,
+                        'agent' => 'Zabbix',
+                        'verify_peer' => 'YES',
+                        'verify_host' => 'YES',
+                        'steps' => [[
+                            'name' => 'GET',
+                            'url' => $check['url'],
+                            'follow_redirects' => 'NO',
+                            'timeout' => '10s',
+                            'status_codes' => (string) ($check['status'] ?? '200')
+                        ]]
+                    ];
+                    // quoted only if necessary, like Zabbix does
+                    $name = preg_match('/^[ "]|[,\]]/', $check['name'])
+                        ? '"'.str_replace('"', '\\"', $check['name']).'"' : $check['name'];
+                    $key = "/$host/web.test.fail[$name]";
+                    [$down, $worked] = ["min($key,#3)>0", "min($key,7d)=0"];
+                    $target = $check['url'];
+                }
+                else {
+                    [$address, $port] = explode(':', $check['tcp']);
+                    $items[] = [
+                        'name' => $check['name'].': port '.$port.' reachable',
+                        'type' => 'SIMPLE',
+                        'key' => "net.tcp.service[tcp,$address,$port]",
+                        'delay' => $delay
+                    ];
+                    $key = "/$host/net.tcp.service[tcp,$address,$port]";
+                    [$down, $worked] = ["max($key,#3)=0", "max($key,7d)=1"];
+                    $target = $check['tcp'];
+                }
+                $triggers[] = [
+                    'expression' => empty($check['optional']) ? $down : "$down and $worked",
+                    'name' => $service['name'].': '.$check['name'].' is down',
+                    'event_name' => $service['name'].': '.$check['name'].' is down ('.$target.')',
+                    'priority' => 'HIGH'
+                ];
+            }
+            $hosts[] = [
+                'host' => $host,
+                'name' => $service['name'],
+                'groups' => [['name' => $group]],
+                'tags' => [$tag]
+            ] + array_filter(['items' => $items, 'httptests' => $httptests]);
+        }
+
+        $managed = call('host.get', ['output' => ['host'], 'tags' => [$tag + ['operator' => 1]]], $token);
+        if (!$managed) {
+            // first run: the predefined host "Zabbix server" expects an agent in
+            // the server's container, there is none - drop that template
+            $server = call('host.get', ['output' => ['hostid'], 'filter' => ['host' => 'Zabbix server'],
+                'selectParentTemplates' => ['templateid', 'host']], $token);
+            foreach ($server[0]['parentTemplates'] ?? [] as $template) {
+                if ($template['host'] === 'Linux by Zabbix agent') {
+                    call('host.update', ['hostid' => $server[0]['hostid'],
+                        'templates_clear' => [['templateid' => $template['templateid']]]], $token);
+                }
+            }
+        }
+
+        $sync = ['createMissing' => true, 'updateExisting' => true, 'deleteMissing' => true];
+        $create = ['createMissing' => true, 'updateExisting' => true];
+        call('configuration.import', [
+            'format' => 'json',
+            'rules' => ['host_groups' => $create, 'hosts' => $create, 'items' => $sync, 'triggers' => $sync,
+                'httptests' => $sync],
+            'source' => json_encode(['zabbix_export' => [
+                'version' => '7.0',
+                'host_groups' => [['uuid' => '5f0c2d7be3a94d0c8a1b6e4f9d2c7a31', 'name' => $group]],
+                'hosts' => $hosts,
+                'triggers' => $triggers
+            ]], JSON_THROW_ON_ERROR)
+        ], $token);
+
+        // services removed from the list
+        $removed = array_filter($managed, fn($h) => !in_array($h['host'], array_column($hosts, 'host'), true));
+        if ($removed) {
+            call('host.delete', array_column(array_values($removed), 'hostid'), $token);
+        }
+        echo 'setup: monitoring '.count($hosts).' services with '.count($triggers).' checks, '
+            .count($removed)." removed\n";
     }
 
     $login = api('user.login', ['username' => 'Admin', 'password' => getenv('ADMIN_PASSWORD')]);
@@ -111,6 +211,14 @@ data:
             'passwd' => bin2hex(random_bytes(24))
         ], $token);
         echo "setup: user $username created\n";
+    }
+
+    // A mistake in the list of services must not take the frontend down
+    try {
+        monitor(json_decode(file_get_contents('/setup/services.json'), true, 512, JSON_THROW_ON_ERROR), $token);
+    }
+    catch (Throwable $e) {
+        echo "setup: WARNING: monitoring not (fully) set up: ".$e->getMessage()."\n";
     }
     api('user.logout', [], $token);
     echo "setup: done\n";
