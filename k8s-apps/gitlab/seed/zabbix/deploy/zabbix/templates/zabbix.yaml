@@ -117,6 +117,10 @@ spec:
               value: zabbix-server
             - name: ZBX_SERVER_NAME
               value: FortiCNAPP Demo
+            # demo: reveal the PHP version (response header X-Powered-By). "on" is the
+            # image's default, but PHP only gets it when it is set explicitly
+            - name: EXPOSE_WEB_SERVER_INFO
+              value: "on"
             - name: ZBX_SSO_IDP_CERT
               value: /sso/idp.crt
             # public URL: TLS ends at Traefik, Zabbix itself only sees plain HTTP
