@@ -144,3 +144,48 @@ data:
             authentik_host: https://auth.{{ $dns }}
             authentik_host_insecure: false
       {{- end }}
+  {{- with .Values.samlClients }}
+  # --- SAML clients (values: samlClients), for apps without OIDC support ---
+  # Separate blueprint: an error here can't hold back the one above
+  demo-saml.yaml: |
+    version: 1
+    metadata:
+      name: demo-saml
+    entries:
+      # creates the managed property mappings referenced below
+      - model: authentik_blueprints.metaapplyblueprint
+        attrs:
+          identifiers:
+            name: System - SAML Provider - Mappings
+          required: true
+      {{- range . }}
+      - model: authentik_providers_saml.samlprovider
+        id: {{ .name }}-provider
+        identifiers:
+          name: {{ .name }}
+        attrs:
+          authorization_flow: !Find [authentik_flows.flow, [slug, default-provider-authorization-implicit-consent]]
+          invalidation_flow: !Find [authentik_flows.flow, [slug, default-provider-invalidation-flow]]
+          acs_url: https://{{ .host }}.{{ $dns }}{{ .acsPath }}
+          sp_binding: post
+          audience: {{ .name }}
+          issuer_override: https://auth.{{ $dns }}/application/saml/{{ .name }}/
+          signing_kp: !Find [authentik_crypto.certificatekeypair, [name, authentik Self-signed Certificate]]
+          sign_assertion: true
+          name_id_mapping: !Find [authentik_providers_saml.samlpropertymapping, [managed, goauthentik.io/providers/saml/username]]
+          property_mappings:
+            - !Find [authentik_providers_saml.samlpropertymapping, [managed, goauthentik.io/providers/saml/username]]
+
+      - model: authentik_core.application
+        identifiers:
+          slug: {{ .name }}
+        attrs:
+          name: {{ .title }}
+          provider: !KeyOf {{ .name }}-provider
+          meta_launch_url: https://{{ .host }}.{{ $dns }}{{ .launchPath }}
+          open_in_new_tab: true
+          {{- if .iconPath }}
+          meta_icon: https://{{ .host }}.{{ $dns }}{{ .iconPath }}
+          {{- end }}
+      {{- end }}
+  {{- end }}

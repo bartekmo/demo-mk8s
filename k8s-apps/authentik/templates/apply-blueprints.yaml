@@ -1,0 +1,50 @@
+{{- /* Same image as the authentik chart deploys */ -}}
+{{- $ak := .Subcharts.authentik -}}
+{{- $image := $ak.Values.global.image -}}
+{{- $blueprints := include (print $.Template.BasePath "/blueprints.yaml") . -}}
+# Applies our blueprints, retrying until they succeed. The worker also applies
+# them on its first start, but in no particular order: when ours come before
+# the built-in ones they refer to (default flows, scopes), they fail and are
+# only retried by a periodic scan - until then there is no demo user and no SSO.
+# New Job (name = checksum) whenever the blueprints change.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: authentik-apply-blueprints-{{ $blueprints | sha256sum | trunc 8 }}
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      containers:
+        - name: apply
+          image: {{ $image.repository }}:{{ $image.tag | default $ak.Chart.AppVersion }}
+          envFrom:
+            - secretRef: { name: authentik }
+          env:
+            {{- toYaml .Values.authentik.global.env | nindent 12 }}
+          command: [/bin/bash, -c]
+          args:
+            - |
+              # ready = database migrated
+              until python3 -c 'import urllib.request as u; u.urlopen("http://authentik-server/-/health/ready/", timeout=5)' 2>/dev/null; do
+                echo "waiting for authentik..."; sleep 5
+              done
+              for f in /blueprints/mounted/demo/*.yaml; do
+                f=${f#/blueprints/} # "ak" wants paths relative to /blueprints
+                until ak apply_blueprint "$f" > /tmp/log 2>&1; do
+                  echo "$f: not applied yet, retrying in 10s:"
+                  grep -A5 -E "Blueprint invalid|Error" /tmp/log | cut -c1-300; sleep 10
+                done
+                echo "$f: applied"
+              done
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 1Gi }
+          volumeMounts:
+            - { name: blueprints, mountPath: /blueprints/mounted/demo }
+      volumes:
+        - name: blueprints
+          configMap: { name: authentik-bootstrap-blueprints }

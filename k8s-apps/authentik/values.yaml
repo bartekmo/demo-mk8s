@@ -39,6 +39,21 @@ oidcClients:
     launchPath: /wp-admin/
     secretEnv: WORDPRESS_CLIENT_SECRET
 
+# SAML clients registered in authentik by the blueprint, for apps that support
+# SAML but not OIDC. SP entity ID = name; the IdP entity ID and SSO URL are
+# https://auth.<dnsRoot>/application/saml/<name>/. acsPath: where authentik
+# posts the login response; launchPath: opened by the tile; iconPath: tile icon
+# served by the app itself.
+samlClients:
+  # app and SAML settings on the Zabbix side: GitLab project demo-apps/zabbix
+  # (k8s-apps/gitlab/seed/zabbix)
+  - name: zabbix
+    title: Zabbix
+    host: zabbix
+    acsPath: /index_sso.php?acs
+    launchPath: /index_sso.php
+    iconPath: /assets/img/apple-touch-icon-152x152-precomposed.png
+
 # Domain-level forward auth for apps without native SSO (code-server, ...):
 # authentik's embedded outpost answers Traefik ForwardAuth requests; login
 # happens on auth.<dnsRoot> and the session cookie covers *.<dnsRoot>.
