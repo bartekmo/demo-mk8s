@@ -18,7 +18,7 @@ RUN mkdir /plugins && unzip -q /tmp/oidc.zip -d /plugins
 #    with its WordPress replaced by the one built above. The entrypoint copies
 #    /usr/src/wordpress into the web root and writes wp-config.php from
 #    wp-config-docker.php (WORDPRESS_DB_* environment variables).
-FROM wordpress:php8.3-apache
+FROM wordpress:7.1.2-php8.3-apache
 RUN find /usr/src/wordpress -mindepth 1 -maxdepth 1 ! -name wp-config-docker.php -exec rm -rf {} +
 COPY --from=build --chown=www-data:www-data /src/build/ /usr/src/wordpress/
 COPY --from=plugins --chown=www-data:www-data /plugins/ /usr/src/wordpress/wp-content/plugins/
