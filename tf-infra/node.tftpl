@@ -99,21 +99,45 @@ ensure_key() {
   fi
 }
 get_key() { kubectl -n "$1" get secret "$2" -o jsonpath="{.data.$3}" | base64 -d; }
+# set_key <namespace> <secret> <key> <value>: create secret or set the key to
+# this value (Terraform-provided values win); prints "changed" if it replaced
+# a different existing value
+set_key() {
+  cur=$(kubectl -n "$1" get secret "$2" -o jsonpath="{.data.$3}" 2>/dev/null | base64 -d)
+  [ "$cur" = "$4" ] && return
+  ensure_key "$1" "$2" "$3" "$4" >/dev/null
+  if [ -n "$cur" ]; then
+    kubectl -n "$1" patch secret "$2" --type merge -p "{\"stringData\":{\"$3\":\"$4\"}}" >/dev/null
+    echo changed
+  fi
+}
 
-# authentik: app/DB secrets, akadmin + "demo" passwords, OIDC client secrets
+# authentik: app/DB secrets, OIDC client secrets
 ensure_key authentik authentik-bootstrap secret-key "$(openssl rand -base64 60 | tr -dc 'A-Za-z0-9')"
-for k in postgres-password postgres-admin-password akadmin-password demo-password \
+for k in postgres-password postgres-admin-password \
          argocd-client-secret gitlab-client-secret wordpress-client-secret; do
   ensure_key authentik authentik-bootstrap "$k" "$(gen)"
 done
+
+# Login passwords from Terraform (terraform output demo_password, ...).
+# demo: set by authentik's blueprint from the pod env, so a changed value needs
+# an authentik restart. akadmin and GitLab root: applied on the app's first
+# start only - a later change is stored here but NOT applied to the account.
+if [ -n "$(set_key authentik authentik-bootstrap demo-password '${demo_password}')" ]; then
+  echo "demo password changed: restarting authentik"
+  kubectl -n authentik rollout restart deploy 2>/dev/null || true
+fi
+[ -n "$(set_key authentik authentik-bootstrap akadmin-password '${akadmin_password}')" ] && \
+  echo "WARNING: akadmin password changed in Terraform; authentik only applies it on first start" >&2
 
 # Argo CD: OIDC client secret (copy). Argo CD only resolves $secret:key
 # references from its own labelled secrets.
 ensure_key argocd argocd-oidc clientSecret "$(get_key authentik authentik-bootstrap argocd-client-secret)"
 kubectl -n argocd label secret argocd-oidc app.kubernetes.io/part-of=argocd --overwrite
 
-# GitLab: root (break-glass admin) password + OIDC client secret (copy)
-ensure_key gitlab gitlab-bootstrap root-password "$(gen)"
+# GitLab: root (break-glass admin) password (Terraform) + OIDC client secret (copy)
+[ -n "$(set_key gitlab gitlab-bootstrap root-password '${gitlab_root_password}')" ] && \
+  echo "WARNING: GitLab root password changed in Terraform; GitLab only applies it on first start" >&2
 ensure_key gitlab gitlab-bootstrap oidc-client-secret "$(get_key authentik authentik-bootstrap gitlab-client-secret)"
 
 # GitLab Runner: value of the create_runner-scoped root token that GitLab

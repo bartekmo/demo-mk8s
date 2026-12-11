@@ -18,13 +18,24 @@ output "authentik_url" {
   value       = "https://auth.${var.dns_root}"
 }
 
-output "get_passwords" {
-  description = "Run on node-0 to read the in-cluster generated passwords"
-  value       = <<-EOT
-    microk8s kubectl -n authentik get secret authentik-bootstrap -o jsonpath='{.data.demo-password}' | base64 -d     # user: demo
-    microk8s kubectl -n authentik get secret authentik-bootstrap -o jsonpath='{.data.akadmin-password}' | base64 -d  # user: akadmin
-    microk8s kubectl -n gitlab get secret gitlab-bootstrap -o jsonpath='{.data.root-password}' | base64 -d          # GitLab user: root
-  EOT
+# terraform output -raw demo_password
+output "demo_password" {
+  description = "Password of the demo user (log in at authentik_url)"
+  value       = random_password.login["demo"].result
+  sensitive   = true
+}
+
+# break-glass admin accounts, for troubleshooting only
+output "akadmin_password" {
+  description = "Password of authentik's built-in admin akadmin (set on authentik's first start)"
+  value       = random_password.login["akadmin"].result
+  sensitive   = true
+}
+
+output "gitlab_root_password" {
+  description = "Password of GitLab's root user, at <gitlab_url>/users/sign_in?auto_sign_in=false (set on GitLab's first start)"
+  value       = random_password.login["gitlab-root"].result
+  sensitive   = true
 }
 
 output "gitlab_url" {

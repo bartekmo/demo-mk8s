@@ -116,6 +116,15 @@ resource "random_password" "join_token" {
   special = false
 }
 
+# Operator / demo login passwords: generated here (not in-cluster) so they can
+# be read with `terraform output`. They live in Terraform state and in node-0's
+# startup-script metadata (pods are blocked from the metadata server).
+resource "random_password" "login" {
+  for_each = toset(["demo", "akadmin", "gitlab-root"])
+  length   = 24
+  special  = false
+}
+
 # All node-to-node traffic (join 25000, API 16443, kubelet 10250,
 # dqlite 19001, Calico VXLAN udp/4789, ...)
 resource "google_compute_firewall" "node_internal" {
@@ -232,14 +241,17 @@ resource "google_compute_instance" "mk8s" {
     # rather than metadata_startup_script: changes update in place and take
     # effect at the next boot, instead of forcing a new VM (= new cluster).
     startup-script = templatefile("${path.module}/node.tftpl", {
-      admin_username = var.admin_username,
-      is_primary     = count.index == 0
-      primary_ip     = local.primary_ip
-      join_token     = random_password.join_token.result
-      join_token_ttl = local.join_token_ttl
-      mlb_range      = local.node_mlb_ranges[count.index]
-      traefik_ip     = cidrhost(local.node_mlb_ranges[count.index], local.traefik_ip_q4)
-      argocd_version = var.argocd_version
+      admin_username       = var.admin_username,
+      is_primary           = count.index == 0
+      primary_ip           = local.primary_ip
+      join_token           = random_password.join_token.result
+      join_token_ttl       = local.join_token_ttl
+      demo_password        = random_password.login["demo"].result
+      akadmin_password     = random_password.login["akadmin"].result
+      gitlab_root_password = random_password.login["gitlab-root"].result
+      mlb_range            = local.node_mlb_ranges[count.index]
+      traefik_ip           = cidrhost(local.node_mlb_ranges[count.index], local.traefik_ip_q4)
+      argocd_version       = var.argocd_version
       cluster_issuer = templatefile("${path.module}/../k8s-bootstrap/cluster-issuer.yaml.tftpl", {
         acme_email = var.acme_email
       })
