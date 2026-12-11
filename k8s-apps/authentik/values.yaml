@@ -1,9 +1,10 @@
 # global.dnsRoot is injected by the Argo CD ApplicationSet (k8s-bootstrap).
 #
-# All secrets come from the "authentik-bootstrap" Secret, generated in-cluster
-# by the node bootstrap script (never stored in Git or Terraform state):
-#   secret-key, postgres-password, postgres-admin-password,
-#   akadmin-password, demo-password, <client>-client-secret per oidcClients
+# All secrets come from the "authentik-bootstrap" Secret, written by the node
+# bootstrap script. Generated in-cluster (never stored in Git or Terraform
+# state): secret-key, postgres-password, postgres-admin-password,
+# <client>-client-secret per oidcClients. From Terraform (terraform output):
+# akadmin-password, demo-password
 
 # Look of the login pages (default brand), applied via the bootstrap blueprint.
 # URLs may contain %(theme)s for light/dark variants. Empty = authentik default.

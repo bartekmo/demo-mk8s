@@ -1,16 +1,17 @@
-# "On-prem" kubernetes demo for FortiCNAPP
+# "On-prem" kubernetes demo lab for FortiCNAPP
 
 This repo hosts code to create a demo Kuberenetes cluster to be integrated with FortiCNAPP. The goal is to demonstrate all the integrations available for K8s running without leveraging any public cloud integrations.
 
 ## Demo components
 
-This demo includes a kuberenetes cluster based on microk8s deployed in GCP hosting the following:
+This demo includes a kuberenetes cluster based on microk8s deployed in GCP. The cluster is hosting the following:
 - argocd deploying and managing platform applications from [k8s-apps](k8s-apps) and demo applications from GitLab projects
 - GitLab CE as example CI/CD engine, code and image repository
 - code-server as IDE for editing code in GitLab
-- authentik for SSO, preseeded with a **demo** user account
+- authentik for SSO, pre-seeded with a **demo** user account
 - sample repo building custom shell for code-server
-- sample repo building a wordpress application
+- sample repo building and deplpoying a wordpress application
+- sample repo deploying mariadb for wordpress
 
 ### Scenario
 
@@ -45,12 +46,14 @@ Parts of the deployment will integrate your environment with FortiCNAPP. Your li
 ### Deploy
 
 1. Provide your domain name and email as `dns_root` and `acme_email` variables
-1. Provide your API key details in variables `lw_account`, `lw_subaccount` (optional), `lw_api_key`, `lw_api_secret` and your inline scanner authorization token in `lw_inline_token`.
+1. Provide your FortiCNAPP API key details in variables `lw_account`, `lw_subaccount` (optional), `lw_api_key`, `lw_api_secret` and your inline scanner authorization token in `lw_inline_token`.
 1. Deploy terraform (note: terraform will try to pull GCP authentication from environment, if you want to provide a key instead you have to modify provider block in main.tf): `cd tf-infra; terraform init && terraform apply`
 1. After deployment wait few minutes, you can monitor progress in instance serial log (you're good once all you see is 'apparmor="AUDIT"')
 1. In the meantime set a wildcard DNS record for *.YOUR.DOMAIN pointing to the IP address of load balancer (`output.lb_ip`)
-1. there's a *demo* user account created for you. Get the password by connecting to node-0 VM using SSH (use built-in SSH from web browser or `gcloud compute ssh`) and run `microk8s kubectl -n authentik get secret authentik-bootstrap -o jsonpath='{.data.demo-password}' | base64 -d`, check terraform output for more accounts (needed for troubleshooting and advanced use-cases only)
-1. go to https://auth.YOUR_DOMAIN and log in as user 'demo'. You'll get links to all lab components.
+1. there's a *demo* user account created for you. Get its password with `terraform output -raw demo_password`. Admin accounts (needed for troubleshooting and advanced use-cases only): `terraform output -raw akadmin_password` (authentik) and `terraform output -raw gitlab_root_password` (GitLab user root)
+1. go to https://auth.YOUR_DOMAIN and log in as user 'demo'. You'll get links to all lab components
+1. go to ArgoCD to see if all the components deployed (all should be green)
+1. go to code to start working
 
 ### Triggering wordpress deployment
 
