@@ -1,0 +1,38 @@
+# FortiCNAPP (Lacework) agent, one pod per node.
+#
+# Set by Terraform through the Argo CD ApplicationSet (these take precedence
+# over the values in this file):
+#   forticnapp.serverUrl          - API endpoint of your FortiCNAPP region
+#   forticnapp.kubernetesCluster  - cluster name shown in FortiCNAPP
+# The agent access token is not stored here: Secret "lacework-agent-token"
+# (key agent-access-token) is created in this namespace by the node bootstrap.
+forticnapp:
+  serverUrl: https://api.lacework.net
+  kubernetesCluster: microk8s-cluster
+
+tokenSecret:
+  name: lacework-agent-token
+  key: agent-access-token
+
+image: lacework/datacollector:latest
+imagePullPolicy: Always
+
+# tag "Env" of the agent
+env: k8s
+# more agent tags, e.g. { Owner: demo }
+tags: {}
+
+# Container runtime discovery: empty = the agent's defaults. MicroK8s runs its
+# own containerd; if FortiCNAPP shows the nodes but no containers, try:
+#   containerRuntime: containerd
+#   containerEngineEndpoint: unix:///var/snap/microk8s/common/run/containerd.sock
+containerRuntime: ""
+containerEngineEndpoint: ""
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 512Mi
+  limits:
+    cpu: 500m
+    memory: 1450Mi

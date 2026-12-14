@@ -175,6 +175,16 @@ YAML
   kubectl -n code-server delete pod -l app.kubernetes.io/name=code-server --ignore-not-found
 fi
 
+%{ if lw_agent_token != "" ~}
+# FortiCNAPP agent access token (Terraform lw_agent_token) for the agent
+# DaemonSet deployed from GitLab project demo-apps/lacework-agent; the agents
+# read it at start, so restart them when it changes
+if [ -n "$(set_key lacework-agent lacework-agent-token agent-access-token '${lw_agent_token}')" ]; then
+  echo "agent token changed: restarting the FortiCNAPP agents"
+  kubectl -n lacework-agent rollout restart daemonset lacework-agent 2>/dev/null || true
+fi
+
+%{ endif ~}
 # Traefik terminates TLS, so argocd-server serves plain HTTP
 kubectl -n argocd patch cm argocd-cmd-params-cm --type merge \
   -p '{"data":{"server.insecure":"true"}}'

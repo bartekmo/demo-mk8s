@@ -1,0 +1,130 @@
+# Use subject to Lacework Terms of Service: https://www.lacework.com/terms/
+# Based on Lacework's lacework-k8s.yaml; the access token comes from a Secret
+# (env LaceworkAccessToken, as in the official lacework-agent Helm chart)
+# instead of config.json.
+{{- $config := dict "serverurl" .Values.forticnapp.serverUrl
+      "tags" (merge (dict "Env" .Values.env "KubernetesCluster" .Values.forticnapp.kubernetesCluster) .Values.tags) }}
+{{- with .Values.containerRuntime }}{{ $_ := set $config "containerruntime" . }}{{ end }}
+{{- with .Values.containerEngineEndpoint }}{{ $_ := set $config "containerengineendpoint" . }}{{ end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: lacework-config
+  labels:
+    tier: monitoring
+    app: lacework-agent
+data:
+  config.json: |
+    {{- $config | toPrettyJson | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: lacework-agent
+  labels:
+    tier: monitoring
+    app: lacework-agent
+spec:
+  selector:
+    matchLabels:
+      name: lacework
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        name: lacework
+      annotations:
+        # restart the agents when the configuration changes
+        checksum/config: {{ $config | toJson | sha256sum | trunc 16 }}
+    spec:
+      tolerations:
+        - key: node-role.kubernetes.io/master
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/control-plane
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/infra
+          effect: NoSchedule
+      terminationGracePeriodSeconds: 20
+      hostPID: true
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+      - name: lacework
+        image: {{ .Values.image }}
+        imagePullPolicy: {{ .Values.imagePullPolicy }}
+        env:
+          - name: LaceworkAccessToken
+            valueFrom:
+              secretKeyRef:
+                name: {{ .Values.tokenSecret.name }}
+                key: {{ .Values.tokenSecret.key }}
+        resources:
+          {{- toYaml .Values.resources | nindent 10 }}
+        securityContext:
+          privileged: true
+        volumeMounts:
+          - name: cfgmap
+            mountPath: /var/lib/lacework/config
+          - name: dev
+            mountPath: /dev
+          - name: sys
+            mountPath: /sys
+          - name: log
+            mountPath: /var/log
+          - name: passwd
+            mountPath: /etc/passwd
+            readOnly: true
+          - name: group
+            mountPath: /etc/group
+            readOnly: true
+          - name: hostlacework
+            mountPath: /var/lib/lacework/collector
+          - name: hostlaceworkcontroller
+            mountPath: /var/lib/lacework/controller
+          - name: hostroot
+            mountPath: /laceworkfim
+            readOnly: true
+          - name: podinfo
+            mountPath: /etc/podinfo
+      volumes:
+        - name: dev
+          hostPath:
+              path: /dev
+        - name: sys
+          hostPath:
+              path: /sys
+        - name: log
+          hostPath:
+              path: /var/log
+        - name: passwd
+          hostPath:
+              path: /etc/passwd
+        - name: group
+          hostPath:
+              path: /etc/group
+        - name: hostroot
+          hostPath:
+              path: /
+        - name: hostlacework
+          hostPath:
+              path: /var/lib/lacework/collector
+        - name: hostlaceworkcontroller
+          hostPath:
+              path: /var/lib/lacework/controller
+        - name: cfgmap
+          configMap:
+            defaultMode: 0640
+            name: lacework-config
+            items:
+            - key: config.json
+              path: config.json
+        - name: podinfo
+          downwardAPI:
+            items:
+              - path: "labels"
+                fieldRef:
+                  fieldPath: metadata.labels
+              - path: "annotations"
+                fieldRef:
+                  fieldPath: metadata.annotations

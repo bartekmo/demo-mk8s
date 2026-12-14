@@ -32,9 +32,8 @@ spec:
         path: '{{.path.path}}'
         helm:
           releaseName: '{{.path.basename}}'
-          valuesObject:
-            global:
-              dnsRoot: ${dns_root}
+          # global.dnsRoot + the project's values from Terraform (JSON = YAML)
+          valuesObject: ${jsonencode(merge({ global = { dnsRoot = dns_root } }, values))}
           valueFiles:
             - image.yaml
           ignoreMissingValueFiles: true

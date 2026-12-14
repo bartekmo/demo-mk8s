@@ -109,6 +109,20 @@ variable "lw_inline_token" {
   sensitive   = true
 }
 
+variable "lw_agent_token" {
+  type        = string
+  description = "FortiCNAPP agent access token; the agent is deployed only when set"
+  nullable    = true
+  default     = null
+  sensitive   = true
+}
+
+variable "lw_agent_server_url" {
+  type        = string
+  description = "FortiCNAPP agent server URL of your region, e.g. https://api.lacework.net"
+  default     = "https://api.fra.lacework.net"
+}
+
 variable "project_id" {
   type = string
 }

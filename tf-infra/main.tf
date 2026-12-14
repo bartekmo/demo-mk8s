@@ -62,11 +62,17 @@ locals {
 
   # GitLab projects with demo app code: Argo CD deploys every deploy/<app>/
   # directory (Helm chart) of each one, via one ApplicationSet per project
-  # named demo-apps-<project basename> (k8s-bootstrap/argocd-gitlab-appset)
-  gitlab_appset_repos = [
-    { project = "demo-apps/mariadb", revision = "main" },
-    { project = "demo-apps/wordpress", revision = "trunk" },
-  ]
+  # named demo-apps-<project basename> (k8s-bootstrap/argocd-gitlab-appset).
+  # values: Helm values set by Terraform (precedence over the project's own)
+  gitlab_appset_repos = concat([
+    { project = "demo-apps/mariadb", revision = "main", values = {} },
+    { project = "demo-apps/wordpress", revision = "trunk", values = {} },
+    ], nonsensitive(var.lw_agent_token == null) ? [] : [
+    # FortiCNAPP agent: only with an agent token (Secret, see node.tftpl)
+    { project = "demo-apps/lacework-agent", revision = "main", values = {
+      forticnapp = { serverUrl = var.lw_agent_server_url, kubernetesCluster = var.prefix }
+    } },
+  ])
 
   # FortiCNAPP (Lacework) credentials: only the lw_* variables that are set, as
   # LW_* environment variables of the IDE shell and as GitLab CI/CD variables
@@ -249,6 +255,7 @@ resource "google_compute_instance" "mk8s" {
       demo_password        = random_password.login["demo"].result
       akadmin_password     = random_password.login["akadmin"].result
       gitlab_root_password = random_password.login["gitlab-root"].result
+      lw_agent_token       = coalesce(var.lw_agent_token, "")
       mlb_range            = local.node_mlb_ranges[count.index]
       traefik_ip           = cidrhost(local.node_mlb_ranges[count.index], local.traefik_ip_q4)
       argocd_version       = var.argocd_version
@@ -279,6 +286,7 @@ resource "google_compute_instance" "mk8s" {
           revision   = r.revision
           gitlab_url = "http://gitlab.gitlab.svc.cluster.local"
           dns_root   = var.dns_root
+          values     = r.values
         })
       ])
       argocd_gitlab_apps = join("\n---\n", [

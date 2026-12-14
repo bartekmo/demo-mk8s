@@ -1,0 +1,6 @@
+apiVersion: v2
+name: lacework-agent
+description: FortiCNAPP (Lacework) agent on every node (DaemonSet)
+type: application
+version: 0.1.0
+appVersion: "latest"

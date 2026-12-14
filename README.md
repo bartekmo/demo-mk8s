@@ -12,15 +12,17 @@ This demo includes a kuberenetes cluster based on microk8s deployed in GCP. The 
 - sample repo building custom shell for code-server
 - sample repo building and deplpoying a wordpress application
 - sample repo deploying mariadb for wordpress
+- sample repo deploying the FortiCNAPP agent (DaemonSet)
 
 ### Scenario
 
-Your GitLab has three projects in the **demo-apps** group:
+Your GitLab has these projects in the **demo-apps** group:
 - codeshell - single-file repository with a Dockerfile. Pushing it will automatically rebuild your terminal shell. Initial build is automatically triggered during deployment so you get a set of cli tools useful in this lab
 - wordpress - copy of wordpress repo. Initial state is with modified but **not committed** changes (Dockerfile, CI pipeline and the Helm chart in `deploy/wordpress`). Commit and push to trigger the first build and deployment - until then WordPress is not deployed at all.
 - mariadb - Helm chart of the database server shared by the demo apps (`deploy/mariadb`), deployed from the start
+- lacework-agent - Helm chart of the FortiCNAPP agent on every node (`deploy/lacework-agent`), deployed from the start when you provide an agent token (`lw_agent_token`)
 
-Argo CD deploys every `deploy/<app>/` directory of the mariadb and wordpress projects as app `<app>`, so all demo app code - application, image, pipeline and deployment - lives in GitLab.
+Argo CD deploys every `deploy/<app>/` directory of the mariadb, lacework-agent and wordpress projects as app `<app>`, so all demo app code - application, image, pipeline and deployment - lives in GitLab.
 
 ## Scanners
 
@@ -40,12 +42,13 @@ See [integrations.md](integrations.md) for more details on using scanners.
 
 All services are configured to get let's encrypt certificates and are dispatched from single public address based on hostname, so it is a good idea to get a publicly resolvable DNS domain.
 
-Parts of the deployment will integrate your environment with FortiCNAPP. Your life will be easier if you get an API key and inline scanner token before deployment and pass them to terraform. API keys can be generated in **Settings >> API keys** and for inline scanner token go to **Settings >> Container registries >> Add new >> Inline scanner**
+Parts of the deployment will integrate your environment with FortiCNAPP. Your life will be easier if you get an API key and inline scanner token before deployment and pass them to terraform. API keys can be generated in **Settings >> API keys** and for inline scanner token go to **Settings >> Container registries >> Add new >> Inline scanner**. For the k8s agent create an agent access token in **Settings >> Agent tokens**
 
 ### Deploy
 
 1. Provide your domain name and email as `dns_root` and `acme_email` variables
 1. Provide your FortiCNAPP API key details in variables `lw_account`, `lw_subaccount` (optional), `lw_api_key`, `lw_api_secret` and your inline scanner authorization token in `lw_inline_token`.
+1. To deploy the FortiCNAPP k8s agent, provide your agent access token in `lw_agent_token` and the agent server URL of your region in `lw_agent_server_url` (default `https://api.lacework.net`; EU: `https://api.fra.lacework.net`). The cluster shows up in FortiCNAPP under the name given in `prefix`.
 1. Deploy terraform (note: terraform will try to pull GCP authentication from environment, if you want to provide a key instead you have to modify provider block in main.tf): `cd tf-infra; terraform init && terraform apply`
 1. After deployment wait few minutes, you can monitor progress in instance serial log (you're good once all you see is 'apparmor="AUDIT"')
 1. In the meantime set a wildcard DNS record for *.YOUR.DOMAIN pointing to the IP address of load balancer (`output.lb_ip`)
